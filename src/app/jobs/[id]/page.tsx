@@ -142,6 +142,12 @@ function JobDetail() {
         >
           Auto-Apply Engine
         </Link>
+        <Link
+          href={`/jobs/${job.id}/interview`}
+          className="rounded-md border border-zinc-700 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          Interview Prep
+        </Link>
         <ShareButton jobId={job.id} />
         <button onClick={remove} className="text-sm text-red-600 underline">Delete this job</button>
       </div>

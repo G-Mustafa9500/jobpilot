@@ -16,6 +16,7 @@ export type JobDoc = {
   warnings: string[];
   status: JobStatus;
   tailor?: TailorResult;
+  interview?: unknown;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -30,7 +31,8 @@ const jobSchema = new mongoose.Schema<JobDoc>(
     fit: { type: mongoose.Schema.Types.Mixed, required: true },
     warnings: { type: [String], default: [] },
     status: { type: String, enum: JOB_STATUSES, default: "saved" },
-    tailor: { type: mongoose.Schema.Types.Mixed },
+    tailor:    { type: mongoose.Schema.Types.Mixed },
+    interview: { type: mongoose.Schema.Types.Mixed },
   },
   { timestamps: true },
 );
