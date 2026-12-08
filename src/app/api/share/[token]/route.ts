@@ -27,7 +27,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
       title:       j.title,
       company:     j.company,
       url:         j.url,
-      description: j.description,
+      description: typeof j.description === "string" ? j.description.slice(0, 5000) : j.description,
       fit:         j.fit,
       createdAt:   j.createdAt,
     },

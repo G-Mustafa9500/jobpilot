@@ -23,6 +23,11 @@ export function handleError(err: unknown): Response {
   if (typeof err === "object" && err !== null && (err as { code?: number }).code === 11000) {
     return jsonError(409, "Email already registered");
   }
-  console.error(err);
+  // Log without leaking potential API keys from request headers
+  if (err instanceof Error) {
+    console.error("[handleError]", err.name, err.message);
+  } else {
+    console.error("[handleError] unknown error type");
+  }
   return jsonError(500, "Something went wrong");
 }

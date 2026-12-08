@@ -54,8 +54,9 @@ export async function fetchEmailsForCompany(
   const token = await freshAccessToken(userId);
   if (!token) return [];
 
-  // Search Gmail for messages mentioning the company
-  const q = encodeURIComponent(`"${company}" in:inbox`);
+  // Strip quotes so the company name can't break out of the Gmail search string
+  const safeCompany = company.replace(/"/g, "");
+  const q = encodeURIComponent(`"${safeCompany}" in:inbox`);
   const listRes = await fetch(
     `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=10`,
     { headers: { Authorization: `Bearer ${token}` } },

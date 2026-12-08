@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { connection } from "next/server";
 import { requireUserId } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
@@ -9,8 +9,28 @@ export async function GET(req: NextRequest) {
   await connection();
   const userId = await requireUserId();
 
+  // Validate CSRF state
+  const cookieState = req.cookies.get("jp_oauth_state")?.value;
+  const paramState  = req.nextUrl.searchParams.get("state");
+  const errorUrl    = new URL("/settings?gmail=error", req.url);
+
+  const clearStateCookie = (r: NextResponse) => {
+    r.cookies.set("jp_oauth_state", "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/auth/gmail/callback",
+      maxAge: 0,
+    });
+    return r;
+  };
+
+  if (!cookieState || !paramState || cookieState !== paramState) {
+    return clearStateCookie(NextResponse.redirect(errorUrl));
+  }
+
   const code = req.nextUrl.searchParams.get("code");
-  if (!code) return Response.redirect(new URL("/settings?gmail=error", req.url));
+  if (!code) return clearStateCookie(NextResponse.redirect(errorUrl));
 
   const clientId     = process.env.GOOGLE_CLIENT_ID!;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET!;
@@ -23,7 +43,7 @@ export async function GET(req: NextRequest) {
     body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }),
   });
   const tokens = await tokenRes.json();
-  if (!tokenRes.ok) return Response.redirect(new URL("/settings?gmail=error", req.url));
+  if (!tokenRes.ok) return clearStateCookie(NextResponse.redirect(errorUrl));
 
   // Fetch Gmail address
   const profileRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
@@ -44,5 +64,5 @@ export async function GET(req: NextRequest) {
     { upsert: true, new: true },
   );
 
-  return Response.redirect(new URL("/settings?gmail=ok", req.url));
+  return clearStateCookie(NextResponse.redirect(new URL("/settings?gmail=ok", req.url)));
 }

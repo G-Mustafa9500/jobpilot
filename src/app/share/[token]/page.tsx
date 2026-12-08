@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import type { FitResult } from "@/lib/fitSchema";
 
 type SharedJob = {
@@ -47,7 +48,7 @@ export default function SharePage() {
       <div className="text-center space-y-3">
         <p className="text-lg font-semibold">Link expired or not found</p>
         <p className="text-zinc-400 text-sm">Ask your friend to generate a new link.</p>
-        <a href="/" className="text-sky-400 underline text-sm">Go to JobPilot →</a>
+        <Link href="/" className="text-sky-400 underline text-sm">Go to JobPilot →</Link>
       </div>
     </div>
   );

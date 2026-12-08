@@ -42,7 +42,7 @@ function ensureScraperWindow(visible = false) {
     show: visible,
     title: "JobPilot — Job Browser",
     webPreferences: {
-      contextIsolation: false, // needed for executeJavaScript
+      contextIsolation: true,
       nodeIntegration: false,
     },
   });
@@ -55,10 +55,53 @@ function ensureScraperWindow(visible = false) {
 
 // Settings
 ipcMain.handle("settings:get", () => store.store);
-ipcMain.handle("settings:set", (_, data) => { store.set(data); return true; });
+ipcMain.handle("settings:set", (_, data) => {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
 
-// Open external links in real browser
-ipcMain.handle("shell:open", (_, url) => shell.openExternal(url));
+  // Explicit allowlist — only known keys with their expected types are written.
+  // jpPassword is stored as plaintext (electron-store limitation; keytar is deferred to Wave 4).
+  const STRING_KEYS = ["jpUrl", "jpEmail", "jpPassword", "aiProvider", "aiKey", "aiModel", "firstName", "lastName", "phone"];
+
+  for (const key of STRING_KEYS) {
+    if (key in data) {
+      const val = data[key];
+      if (typeof val !== "string") return false;
+      store.set(key, val);
+    }
+  }
+
+  if ("rules" in data) {
+    const r = data.rules;
+    if (!r || typeof r !== "object" || Array.isArray(r)) return false;
+    const RULE_KEYS = {
+      score:     "number",
+      maxday:    "number",
+      titles:    "string",
+      locations: "string",
+      exclude:   "string",
+      mode:      "string",
+    };
+    const sanitized = {};
+    for (const [k, t] of Object.entries(RULE_KEYS)) {
+      if (k in r) {
+        if (typeof r[k] !== t) return false;
+        sanitized[k] = r[k];
+      }
+    }
+    store.set("rules", sanitized);
+  }
+
+  return true;
+});
+
+// Open external links in real browser — only http/https allowed
+ipcMain.handle("shell:open", (_, url) => {
+  if (typeof url !== "string") return;
+  let parsed;
+  try { parsed = new URL(url); } catch { return; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+  return shell.openExternal(url);
+});
 
 // Open job site for login — user logs in normally, we store the session
 ipcMain.handle("scraper:open-login", (_, site) => {
@@ -124,9 +167,25 @@ ipcMain.handle("scraper:fetch-job", async (_, { url }) => {
   }
 });
 
+// Allowed auto-apply field labels and max value lengths
+const ALLOWED_APPLY_FIELDS = new Set(["first name", "last name", "email", "phone", "cover letter"]);
+
 // Auto-apply: fill form fields on job application page
 ipcMain.handle("scraper:auto-apply", async (_, { url, fields }) => {
   try {
+    // Validate URL
+    if (typeof url !== "string") return { error: "Invalid URL." };
+    let parsedUrl;
+    try { parsedUrl = new URL(url); } catch { return { error: "Invalid URL." }; }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return { error: "Invalid URL." };
+
+    // Validate fields — only allowed keys, string values, max 10 000 chars each
+    if (!fields || typeof fields !== "object" || Array.isArray(fields)) return { error: "Invalid fields." };
+    for (const [k, v] of Object.entries(fields)) {
+      if (!ALLOWED_APPLY_FIELDS.has(k)) return { error: `Disallowed field: ${k}` };
+      if (typeof v !== "string" || v.length > 10_000) return { error: `Invalid value for field: ${k}` };
+    }
+
     const win = ensureScraperWindow(true); // show for auto-apply so user can monitor
     await loadUrl(win, url);
     await wait(2500);

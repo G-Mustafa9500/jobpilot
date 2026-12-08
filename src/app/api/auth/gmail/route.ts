@@ -1,5 +1,6 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireUserId } from "@/lib/auth";
+import { randomBytes } from "crypto";
 
 const SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
@@ -15,6 +16,8 @@ export async function GET(_req: NextRequest) {
     return Response.json({ error: "Google OAuth not configured. Add GOOGLE_CLIENT_ID and GOOGLE_REDIRECT_URI to .env.local." }, { status: 503 });
   }
 
+  const state = randomBytes(16).toString("hex");
+
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
@@ -22,6 +25,15 @@ export async function GET(_req: NextRequest) {
   url.searchParams.set("scope", SCOPES);
   url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "consent");
+  url.searchParams.set("state", state);
 
-  return Response.redirect(url.toString());
+  const res = NextResponse.redirect(url.toString());
+  res.cookies.set("jp_oauth_state", state, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth/gmail/callback",
+    maxAge: 300,
+  });
+  return res;
 }

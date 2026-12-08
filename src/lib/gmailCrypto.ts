@@ -1,9 +1,16 @@
-// AES-GCM encrypt/decrypt for Gmail OAuth tokens using JWT_SECRET as key material
+// AES-GCM encrypt/decrypt for Gmail OAuth tokens.
+// Uses GMAIL_ENCRYPTION_KEY when set (preferred); falls back to JWT_SECRET for
+// backwards compatibility with tokens encrypted before the dedicated key was added.
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
+function keyMaterial(): string {
+  const k = process.env.GMAIL_ENCRYPTION_KEY ?? process.env.JWT_SECRET ?? "dev-secret";
+  return k.slice(0, 32).padEnd(32, "0");
+}
+
 async function getKey(): Promise<CryptoKey> {
-  const raw = enc.encode((process.env.JWT_SECRET ?? "dev-secret").slice(0, 32).padEnd(32, "0"));
+  const raw = enc.encode(keyMaterial());
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 

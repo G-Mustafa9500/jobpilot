@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 
-// SSRF guard — block private/localhost IPs
-const BLOCKED = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0|::1)/i;
+// SSRF guard — block private/localhost/link-local IPs
+const BLOCKED = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0|::1|fc00:|fd)/i;
 
 export async function fetchJobPage(url: string): Promise<string> {
   let parsed: URL;
