@@ -1,0 +1,143 @@
+"use client";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { ScoreBadge } from "@/components/ScoreBadge";
+import { api } from "@/lib/ai/clientStore";
+import type { FitResult } from "@/lib/fitSchema";
+
+type Job = {
+  id: string;
+  title: string;
+  company: string;
+  url: string;
+  description: string;
+  fit: FitResult;
+  warnings: string[];
+  createdAt: string;
+};
+
+const chip = "rounded-full px-2.5 py-1 text-xs";
+
+export default function JobDetailPage() {
+  return (
+    <AppShell>
+      <JobDetail />
+    </AppShell>
+  );
+}
+
+function JobDetail() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [job, setJob] = useState<Job | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<{ job: Job }>(`/api/jobs/${id}`)
+      .then((r) => setJob(r.job))
+      .catch((e: Error) => setError(e.message));
+  }, [id]);
+
+  async function remove() {
+    if (!window.confirm("Delete this job? This cannot be undone.")) return;
+    await api(`/api/jobs/${id}`, { method: "DELETE" }).catch(() => undefined);
+    router.replace("/jobs");
+  }
+
+  if (error) {
+    return (
+      <p className="text-sm text-red-600">
+        {error} <Link href="/jobs" className="underline">Back to jobs</Link>
+      </p>
+    );
+  }
+  if (!job) return <p className="text-sm text-neutral-500">Loading...</p>;
+
+  const { fit } = job;
+  return (
+    <>
+      <Link href="/jobs" className="text-sm text-neutral-500 underline">&larr; All jobs</Link>
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">{job.title}</h1>
+          <p className="text-sm text-neutral-500">
+            {job.company}
+            {job.url && (
+              <>
+                {job.company && " · "}
+                <a href={job.url} target="_blank" rel="noreferrer noopener" className="underline">View posting</a>
+              </>
+            )}
+          </p>
+        </div>
+        <ScoreBadge score={fit.score} />
+      </div>
+
+      {job.warnings.length > 0 && (
+        <ul className="mt-4 space-y-1 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {job.warnings.map((w) => <li key={w}>{w}</li>)}
+        </ul>
+      )}
+
+      <p className="mt-5 max-w-3xl">{fit.summary}</p>
+
+      <section className="mt-8 grid gap-8 md:grid-cols-2">
+        <div>
+          <h2 className="text-lg font-semibold">Where you fit</h2>
+          <ul className="mt-3 space-y-3 text-sm">
+            {fit.strengths.map((s, i) => (
+              <li key={i}>
+                <p className="font-medium">{s.point}</p>
+                {s.evidence && <p className="text-neutral-500">{s.evidence}</p>}
+              </li>
+            ))}
+            {fit.strengths.length === 0 && <li className="text-neutral-500">No clear strengths were found for this role.</li>}
+          </ul>
+        </div>
+        <div>
+          <h2 className="text-lg font-semibold">Gaps to be aware of</h2>
+          <ul className="mt-3 space-y-3 text-sm">
+            {fit.gaps.map((g, i) => (
+              <li key={i}>
+                <p className="font-medium">
+                  {g.requirement}{" "}
+                  <span className={`${chip} ${g.severity === "critical" ? "bg-red-100 text-red-800" : "bg-neutral-100 text-neutral-700"}`}>
+                    {g.severity === "critical" ? "Must-have" : "Nice-to-have"}
+                  </span>
+                </p>
+                {g.advice && <p className="text-neutral-500">{g.advice}</p>}
+              </li>
+            ))}
+            {fit.gaps.length === 0 && <li className="text-neutral-500">No significant gaps found.</li>}
+          </ul>
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold">Keywords</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {fit.keywordsMatched.map((k) => <span key={`m-${k}`} className={`${chip} bg-emerald-100 text-emerald-800`}>{k}</span>)}
+          {fit.keywordsMissing.map((k) => <span key={`x-${k}`} className={`${chip} bg-neutral-100 text-neutral-700 line-through decoration-neutral-400`}>{k}</span>)}
+        </div>
+        <p className="mt-2 text-xs text-neutral-500">Green: shown in your profile. Struck through: not shown in your profile.</p>
+      </section>
+
+      <details className="mt-8">
+        <summary className="cursor-pointer text-sm font-medium">Job description</summary>
+        <pre className="mt-3 whitespace-pre-wrap rounded-md bg-neutral-50 p-4 text-xs dark:bg-neutral-900">{job.description}</pre>
+      </details>
+
+      <div className="mt-8 flex items-center gap-6">
+        <Link
+          href={`/jobs/${job.id}/tailor`}
+          className="rounded-md bg-black px-4 py-2 text-sm font-medium text-white dark:bg-white dark:text-black"
+        >
+          Tailor CV &amp; Cover Letter
+        </Link>
+        <button onClick={remove} className="text-sm text-red-600 underline">Delete this job</button>
+      </div>
+    </>
+  );
+}
