@@ -45,3 +45,6 @@ CI (GitHub Actions): lint + test + build.
 
 ## 7. Build order
 P1 scaffold + auth -> P2 profile + BYOK -> P3 fit score -> P4 CV/cover + PDF -> P5 tracker -> P6 landing (GSAP) + deploy
+
+## 8. Product language
+Public product: ALL user-facing text (UI, API errors, emails, docs) must be clear, professional English.
