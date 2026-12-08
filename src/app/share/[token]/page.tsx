@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import type { FitResult } from "@/lib/fitSchema";
@@ -20,7 +20,7 @@ const SCORE_COLOR = (s: number) =>
   s >= 40 ? "bg-amber-900 text-amber-300" :
             "bg-red-900 text-red-300";
 
-export default function SharePage() {
+function SharePageInner() {
   const { token } = useParams<{ token: string }>();
   const [job, setJob] = useState<SharedJob | null>(null);
   const [expiresAt, setExpiresAt] = useState("");
@@ -146,4 +146,8 @@ export default function SharePage() {
       </div>
     </div>
   );
+}
+
+export default function SharePage() {
+  return <Suspense><SharePageInner /></Suspense>;
 }

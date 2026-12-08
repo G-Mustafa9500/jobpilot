@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 
@@ -17,7 +17,7 @@ interface ApplicationRecord {
   errorMessage?: string;
 }
 
-export default function ApplyPage() {
+function ApplyPageInner() {
   const { id } = useParams<{ id: string }>();
 
   const [rules, setRules] = useState({
@@ -157,5 +157,13 @@ export default function ApplyPage() {
         </section>
       )}
     </div>
+  );
+}
+
+export default function ApplyPage() {
+  return (
+    <Suspense>
+      <ApplyPageInner />
+    </Suspense>
   );
 }

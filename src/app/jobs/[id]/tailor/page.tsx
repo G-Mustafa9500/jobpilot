@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { aiHeaders, api, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
 import type { TailorResult } from "@/lib/tailorSchema";
 
-export default function TailorPage() {
+function TailorPageInner() {
   const hydrated = useHydrated();
   return <AppShell>{hydrated ? <Tailor /> : null}</AppShell>;
 }
@@ -220,4 +220,8 @@ function Tailor() {
       )}
     </>
   );
+}
+
+export default function TailorPage() {
+  return <Suspense><TailorPageInner /></Suspense>;
 }

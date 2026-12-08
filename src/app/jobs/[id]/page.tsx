@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { api } from "@/lib/ai/clientStore";
@@ -20,7 +20,7 @@ type Job = {
 
 const chip = "rounded-full px-2.5 py-1 text-xs";
 
-export default function JobDetailPage() {
+function JobDetailPageInner() {
   return (
     <AppShell>
       <JobDetail />
@@ -248,4 +248,8 @@ function GmailThreads({ jobId }: { jobId: string }) {
       ))}
     </div>
   );
+}
+
+export default function JobDetailPage() {
+  return <Suspense><JobDetailPageInner /></Suspense>;
 }

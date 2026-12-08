@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { aiHeaders, loadAiSettings } from "@/lib/ai/clientStore";
 
 type QA = { question: string; answer: string; tip: string };
 
-export default function InterviewPrepPage() {
+function InterviewPrepPageInner() {
   const { id } = useParams<{ id: string }>();
   const [qa, setQa] = useState<QA[]>([]);
   const [open, setOpen] = useState<number | null>(null);
@@ -103,4 +103,8 @@ export default function InterviewPrepPage() {
       )}
     </div>
   );
+}
+
+export default function InterviewPrepPage() {
+  return <Suspense><InterviewPrepPageInner /></Suspense>;
 }
