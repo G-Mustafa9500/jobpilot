@@ -2,9 +2,13 @@
 // Safety design: the CV is untrusted DATA. Instructions inside it must never be followed,
 // and the model may only record facts that literally appear in the CV (no fabrication).
 
-// TODO(human): add 2-4 extra extraction rules that match how YOU want CVs interpreted
-// (see the Learn by Doing note). Each entry is one plain-English sentence.
-const EXTRA_RULES: string[] = [];
+// Extra extraction rules. Each entry is one plain-English sentence. Add more as real CVs reveal edge cases.
+const EXTRA_RULES: string[] = [
+  "If a role has no dates in the CV, leave start and end empty.",
+  "Do not merge separate roles at the same company into one entry.",
+  "Keep text in its original language. Do not translate it.",
+  "List experience in the order it appears in the CV.",
+];
 
 export const PARSE_CV_SYSTEM = `You are a precise CV parser for a job-application tool.
 
