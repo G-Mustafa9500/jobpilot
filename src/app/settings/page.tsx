@@ -1,134 +1,71 @@
 "use client";
-import { useState } from "react";
-import { AppShell } from "@/components/AppShell";
-import {
-  aiHeaders,
-  api,
-  clearAiSettings,
-  defaultModelFor,
-  loadAiSettings,
-  useHydrated,
-  saveAiSettings,
-} from "@/lib/ai/clientStore";
-import { PROVIDERS, PROVIDER_IDS, type ProviderId } from "@/lib/ai/providers";
+
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 export default function SettingsPage() {
-  const hydrated = useHydrated();
-  return <AppShell>{hydrated ? <SettingsForm /> : null}</AppShell>;
-}
+  const params = useSearchParams();
+  const gmailStatus = params.get("gmail");
+  const [gmailEmail, setGmailEmail] = useState<string | null>(null);
 
-function SettingsForm() {
-  const [saved] = useState(loadAiSettings);
-  const [provider, setProvider] = useState<ProviderId>(saved?.provider ?? "anthropic");
-  const [apiKey, setApiKey] = useState(saved?.apiKey ?? "");
-  const [model, setModel] = useState(saved?.model ?? defaultModelFor("anthropic"));
-  const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  function pickProvider(p: ProviderId) {
-    setProvider(p);
-    setModel(defaultModelFor(p));
-    setStatus(null);
-  }
-
-  async function testAndSave() {
-    setStatus(null);
-    const settings = { provider, apiKey: apiKey.trim(), model: model.trim() };
-    setBusy(true);
-    try {
-      await api("/api/ai/test", { method: "POST", headers: aiHeaders(settings) });
-      saveAiSettings(settings);
-      setStatus({ kind: "ok", text: "Connected. Your settings are saved in this browser." });
-    } catch (err) {
-      setStatus({ kind: "error", text: err instanceof Error ? err.message : "Connection failed." });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function remove() {
-    clearAiSettings();
-    setApiKey("");
-    setStatus({ kind: "ok", text: "Your API key was removed from this browser." });
-  }
-
-  const info = PROVIDERS[provider];
+  useEffect(() => {
+    fetch("/api/auth/gmail/status")
+      .then((r) => r.json())
+      .then((d) => { if (d.email) setGmailEmail(d.email); })
+      .catch(() => {});
+  }, []);
 
   return (
-    <>
-      <h1 className="text-2xl font-semibold">AI settings</h1>
-      <p className="mt-1 max-w-2xl text-sm text-neutral-500">
-        JobPilot works with your own AI account, so you stay in control of cost and data. Your key is stored only in this
-        browser. It is sent to the AI provider through our server for each request and is never saved or logged.
-      </p>
+    <div className="max-w-xl mx-auto p-6 space-y-8">
+      <h1 className="text-xl font-semibold">Settings</h1>
 
-      <fieldset className="mt-6 grid gap-3 sm:grid-cols-2">
-        <legend className="sr-only">AI provider</legend>
-        {PROVIDER_IDS.map((id) => (
-          <label
-            key={id}
-            className={`cursor-pointer rounded-lg border p-4 text-sm ${provider === id ? "border-black ring-1 ring-black dark:border-white dark:ring-white" : "border-neutral-300 dark:border-neutral-700"}`}
-          >
-            <input type="radio" name="provider" className="sr-only" checked={provider === id} onChange={() => pickProvider(id)} />
-            <span className="flex items-center gap-2 font-medium">
-              {PROVIDERS[id].label}
-              {PROVIDERS[id].recommended && (
-                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">Recommended</span>
-              )}
-            </span>
-            <span className="mt-1 block text-neutral-500">{PROVIDERS[id].note}</span>
-          </label>
-        ))}
-      </fieldset>
+      {/* Gmail */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-widest text-zinc-500">Gmail Integration</h2>
+        <p className="text-sm text-zinc-400">
+          Connect your Gmail so JobPilot can detect interview invites, offers, and rejections automatically and update your Kanban board.
+        </p>
 
-      <div className="mt-6 max-w-xl space-y-4">
-        <label className="block text-sm font-medium">
-          API key
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder={info.keyHint}
-            autoComplete="off"
-            spellCheck={false}
-            className="mt-1 w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 font-mono"
-          />
-          <a href={info.keysUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-normal underline">
-            Get a {info.label} key
-          </a>
-        </label>
-        <label className="block text-sm font-medium">
-          Model
-          <input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            spellCheck={false}
-            className="mt-1 w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 font-mono"
-          />
-          <span className="mt-1 block text-xs font-normal text-neutral-500">
-            Any model your account can use. If a model name changes, update it here.
-          </span>
-        </label>
-
-        {status && (
-          <p role="status" className={`text-sm ${status.kind === "ok" ? "text-emerald-700" : "text-red-600"}`}>
-            {status.text}
-          </p>
+        {gmailStatus === "ok" && (
+          <div className="rounded-lg border border-emerald-700 bg-emerald-950 px-4 py-2 text-sm text-emerald-300">
+            Gmail connected successfully!
+          </div>
+        )}
+        {gmailStatus === "error" && (
+          <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 text-sm text-red-300">
+            Connection failed. Check your Google OAuth credentials in <code>.env.local</code>.
+          </div>
         )}
 
-        <div className="flex gap-3">
-          <button
-            onClick={testAndSave}
-            disabled={busy || apiKey.trim().length < 8 || !model.trim()}
-            className="rounded-md bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 space-y-3">
+          {gmailEmail ? (
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-zinc-300">Connected as <strong className="text-white">{gmailEmail}</strong></span>
+              <span className="text-xs bg-emerald-900 text-emerald-400 px-2 py-0.5 rounded-full">Active</span>
+            </div>
+          ) : (
+            <p className="text-sm text-zinc-500">Not connected</p>
+          )}
+          <a
+            href="/api/auth/gmail"
+            className="inline-block rounded-md bg-white text-black px-4 py-2 text-sm font-medium hover:bg-zinc-200"
           >
-            {busy ? "Testing..." : "Test and save"}
-          </button>
-          <button onClick={remove} className="rounded-md border border-neutral-300 px-4 py-2 text-sm dark:border-neutral-700">
-            Remove key
-          </button>
+            {gmailEmail ? "Reconnect Gmail" : "Connect Gmail"}
+          </a>
         </div>
-      </div>
-    </>
+
+        <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-4 text-xs text-zinc-500 space-y-1">
+          <p className="font-medium text-zinc-400">Setup required (one-time)</p>
+          <p>1. Go to <strong>console.cloud.google.com</strong> → Create a project</p>
+          <p>2. Enable <strong>Gmail API</strong> + <strong>People API</strong></p>
+          <p>3. Create OAuth 2.0 credentials (Web application)</p>
+          <p>4. Add redirect URI: <code>http://localhost:3000/api/auth/gmail/callback</code></p>
+          <p>5. Add to <code>.env.local</code>:</p>
+          <pre className="bg-zinc-900 rounded p-2 mt-1 text-zinc-300 overflow-x-auto">{`GOOGLE_CLIENT_ID=your_client_id
+GOOGLE_CLIENT_SECRET=your_client_secret
+GOOGLE_REDIRECT_URI=http://localhost:3000/api/auth/gmail/callback`}</pre>
+        </div>
+      </section>
+    </div>
   );
 }

@@ -144,6 +144,71 @@ function JobDetail() {
         </Link>
         <button onClick={remove} className="text-sm text-red-600 underline">Delete this job</button>
       </div>
+
+      <GmailThreads jobId={job.id} />
     </>
+  );
+}
+
+type EmailMatch = {
+  subject: string;
+  from: string;
+  date: string;
+  snippet: string;
+  detectedStatus: "interview" | "offer" | "rejected" | null;
+};
+
+function GmailThreads({ jobId }: { jobId: string }) {
+  const [emails, setEmails] = useState<EmailMatch[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [checked, setChecked] = useState(false);
+
+  async function check() {
+    setLoading(true);
+    const r = await fetch(`/api/jobs/${jobId}/gmail`);
+    if (r.ok) {
+      const d = await r.json();
+      setEmails(d.emails ?? []);
+    }
+    setLoading(false);
+    setChecked(true);
+  }
+
+  const statusColor: Record<string, string> = {
+    interview: "bg-sky-900 text-sky-300",
+    offer:     "bg-emerald-900 text-emerald-300",
+    rejected:  "bg-red-900 text-red-300",
+  };
+
+  return (
+    <div className="mt-8 border-t border-neutral-200 dark:border-zinc-800 pt-6 space-y-3">
+      <div className="flex items-center gap-3">
+        <span className="text-sm font-medium">Gmail Emails</span>
+        <button
+          onClick={check}
+          disabled={loading}
+          className="text-xs text-zinc-400 underline disabled:opacity-40"
+        >
+          {loading ? "Checking…" : checked ? "Refresh" : "Check inbox"}
+        </button>
+      </div>
+      {checked && emails.length === 0 && (
+        <p className="text-sm text-zinc-500">No emails found from this company. <Link href="/settings" className="underline">Connect Gmail</Link> if you haven&apos;t yet.</p>
+      )}
+      {emails.map((e, i) => (
+        <div key={i} className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-medium text-white">{e.subject || "(no subject)"}</span>
+            {e.detectedStatus && (
+              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusColor[e.detectedStatus]}`}>
+                {e.detectedStatus}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-zinc-500">{e.from} · {e.date}</p>
+          <p className="text-xs text-zinc-400 line-clamp-2">{e.snippet}</p>
+        </div>
+      ))}
+    </div>
   );
 }
