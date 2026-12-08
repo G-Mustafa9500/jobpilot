@@ -129,7 +129,15 @@ function JobDetail() {
         <pre className="mt-3 whitespace-pre-wrap rounded-md bg-neutral-50 p-4 text-xs dark:bg-neutral-900">{job.description}</pre>
       </details>
 
-      <button onClick={remove} className="mt-8 text-sm text-red-600 underline">Delete this job</button>
+      <div className="mt-8 flex items-center gap-6">
+        <Link
+          href={`/jobs/${job.id}/tailor`}
+          className="rounded-md bg-black px-4 py-2 text-sm font-medium text-white dark:bg-white dark:text-black"
+        >
+          Tailor CV &amp; Cover Letter
+        </Link>
+        <button onClick={remove} className="text-sm text-red-600 underline">Delete this job</button>
+      </div>
     </>
   );
 }

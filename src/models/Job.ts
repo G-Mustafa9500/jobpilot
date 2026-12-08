@@ -1,5 +1,6 @@
 import mongoose, { Model, Types } from "mongoose";
 import type { FitResult } from "@/lib/fitSchema";
+import type { TailorResult } from "@/lib/tailorSchema";
 
 export const JOB_STATUSES = ["saved", "applied", "interview", "offer", "rejected"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -13,6 +14,7 @@ export type JobDoc = {
   fit: FitResult;
   warnings: string[];
   status: JobStatus;
+  tailor?: TailorResult;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -27,6 +29,7 @@ const jobSchema = new mongoose.Schema<JobDoc>(
     fit: { type: mongoose.Schema.Types.Mixed, required: true },
     warnings: { type: [String], default: [] },
     status: { type: String, enum: JOB_STATUSES, default: "saved" },
+    tailor: { type: mongoose.Schema.Types.Mixed },
   },
   { timestamps: true },
 );
