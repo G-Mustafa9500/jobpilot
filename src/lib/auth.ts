@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { HttpError } from "@/lib/http";
 
 const COOKIE_NAME = "jp_session";
 const MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -44,4 +45,11 @@ export async function getSessionUserId(): Promise<string | null> {
 
 export async function destroySession(): Promise<void> {
   (await cookies()).delete(COOKIE_NAME);
+}
+
+/** For protected route handlers: returns the signed-in user's id or throws a 401. */
+export async function requireUserId(): Promise<string> {
+  const id = await getSessionUserId();
+  if (!id) throw new HttpError(401, "Please sign in to continue.");
+  return id;
 }
