@@ -142,11 +142,42 @@ function JobDetail() {
         >
           Auto-Apply Engine
         </Link>
+        <ShareButton jobId={job.id} />
         <button onClick={remove} className="text-sm text-red-600 underline">Delete this job</button>
       </div>
 
       <GmailThreads jobId={job.id} />
     </>
+  );
+}
+
+function ShareButton({ jobId }: { jobId: string }) {
+  const [link, setLink] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  async function generate() {
+    setLoading(true);
+    const r = await fetch(`/api/jobs/${jobId}/share`, { method: "POST" });
+    const d = await r.json();
+    if (d.token) {
+      const url = `${window.location.origin}/share/${d.token}`;
+      setLink(url);
+      navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    }
+    setLoading(false);
+  }
+
+  return (
+    <button
+      onClick={generate}
+      disabled={loading}
+      className="rounded-md border border-zinc-700 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+    >
+      {loading ? "Generating…" : copied ? "✓ Link copied!" : link ? "Copy share link" : "Share"}
+    </button>
   );
 }
 
