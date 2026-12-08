@@ -1,0 +1,17 @@
+import { ZodError } from "zod";
+
+export const jsonError = (status: number, message: string, details?: unknown) =>
+  Response.json({ error: message, ...(details ? { details } : {}) }, { status });
+
+/** Maps thrown errors to safe JSON responses (never leaks internals). */
+export function handleError(err: unknown): Response {
+  if (err instanceof ZodError) {
+    return jsonError(400, "Invalid input", err.issues.map((i) => ({ path: i.path, message: i.message })));
+  }
+  if (err instanceof SyntaxError) return jsonError(400, "Malformed JSON body");
+  if (typeof err === "object" && err !== null && (err as { code?: number }).code === 11000) {
+    return jsonError(409, "Email already registered");
+  }
+  console.error(err);
+  return jsonError(500, "Something went wrong");
+}
