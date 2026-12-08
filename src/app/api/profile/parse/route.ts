@@ -2,9 +2,10 @@ import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
 import { callModel } from "@/lib/ai/call";
 import { readCredentials } from "@/lib/ai/credentials";
+import { extractJson } from "@/lib/ai/json";
 import { handleError, jsonError } from "@/lib/http";
 import { MAX_CV_CHARS, structuredProfileSchema } from "@/lib/profileSchema";
-import { PARSE_CV_SYSTEM, buildParseCvUser, extractJson } from "@/prompts/parseCv";
+import { PARSE_CV_SYSTEM, buildParseCvUser } from "@/prompts/parseCv";
 
 const bodySchema = z.object({
   cv: z.string().trim().min(50, "Please paste your full CV (at least a few lines).").max(MAX_CV_CHARS, "This CV is too long."),
