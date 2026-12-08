@@ -29,6 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link href="/profile" className="font-semibold">JobPilot</Link>
           <Link href="/profile" className="text-neutral-600 hover:underline dark:text-neutral-300">Profile</Link>
           <Link href="/jobs" className="text-neutral-600 hover:underline dark:text-neutral-300">Jobs</Link>
+          <Link href="/tracker" className="text-neutral-600 hover:underline dark:text-neutral-300">Tracker</Link>
           <Link href="/settings" className="text-neutral-600 hover:underline dark:text-neutral-300">AI settings</Link>
           <span className="ml-auto hidden text-neutral-500 sm:inline">{email}</span>
           <button onClick={logout} className="underline">Sign out</button>

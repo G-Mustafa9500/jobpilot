@@ -1,9 +1,10 @@
 import mongoose, { Model, Types } from "mongoose";
 import type { FitResult } from "@/lib/fitSchema";
 import type { TailorResult } from "@/lib/tailorSchema";
+import { JOB_STATUSES, type JobStatus } from "@/lib/jobStatus";
 
-export const JOB_STATUSES = ["saved", "applied", "interview", "offer", "rejected"] as const;
-export type JobStatus = (typeof JOB_STATUSES)[number];
+export { JOB_STATUSES } from "@/lib/jobStatus";
+export type { JobStatus } from "@/lib/jobStatus";
 
 export type JobDoc = {
   userId: Types.ObjectId;
