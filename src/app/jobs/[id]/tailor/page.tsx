@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { aiHeaders, api, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
 import type { TailorResult } from "@/lib/tailorSchema";
@@ -11,19 +11,81 @@ export default function TailorPage() {
   return <AppShell>{hydrated ? <Tailor /> : null}</AppShell>;
 }
 
+// ── print helpers ──────────────────────────────────────────────
+const PRINT_CSS = `
+  body { font-family: Georgia, serif; font-size: 11pt; color: #000; margin: 2cm; line-height: 1.6; }
+  h1 { font-size: 16pt; margin: 0 0 4pt; }
+  h2 { font-size: 13pt; border-bottom: 1px solid #000; padding-bottom: 4pt; margin: 18pt 0 8pt; }
+  h3 { font-size: 10pt; text-transform: uppercase; letter-spacing: .05em; color: #555; margin: 12pt 0 4pt; }
+  ul { margin: 4pt 0 0 18pt; padding: 0; }
+  li { margin-bottom: 3pt; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6pt; margin-top: 4pt; }
+  .chip { border: 1px solid #333; border-radius: 99pt; padding: 1pt 7pt; font-size: 9pt; }
+  .chip-strike { text-decoration: line-through; color: #999; border-color: #bbb; }
+  .role { font-weight: bold; }
+  .company { color: #555; }
+`;
+
+function printWindow(title: string, bodyHtml: string) {
+  const w = window.open("", "_blank", "width=800,height=900");
+  if (!w) return;
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>${PRINT_CSS}</style></head><body>${bodyHtml}</body></html>`);
+  w.document.close();
+  w.focus();
+  setTimeout(() => { w.print(); w.close(); }, 400);
+}
+
+function cvHtml(t: TailorResult["tailoredCv"], jobTitle: string): string {
+  const expRows = t.experienceHighlights
+    .map(
+      (e) =>
+        `<div style="margin-top:12pt"><p><span class="role">${e.role}</span> <span class="company">· ${e.company}</span></p><ul>${e.bullets.map((b) => `<li>${b}</li>`).join("")}</ul></div>`
+    )
+    .join("");
+
+  const emphasise = t.skillsToEmphasise.map((s) => `<span class="chip">${s}</span>`).join("");
+  const deemph = t.skillsToDeemphasise.map((s) => `<span class="chip chip-strike">${s}</span>`).join("");
+
+  return `
+    <h1>Tailored CV</h1>
+    <p style="font-size:9pt;color:#777;margin:0 0 16pt">${jobTitle}</p>
+    <h2>Professional Summary</h2>
+    <p>${t.summary}</p>
+    ${expRows ? `<h2>Experience Highlights</h2>${expRows}` : ""}
+    <h2>Skills</h2>
+    <h3>Highlight</h3><div class="chips">${emphasise}</div>
+    ${deemph ? `<h3>De-emphasise</h3><div class="chips">${deemph}</div>` : ""}
+  `;
+}
+
+function coverHtml(c: TailorResult["coverLetter"], jobTitle: string): string {
+  const escaped = c.body.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const withBreaks = escaped.replace(/\n/g, "<br>");
+  return `
+    <h1>Cover Letter</h1>
+    <p style="font-size:9pt;color:#777;margin:0 0 4pt">${jobTitle}</p>
+    <p style="font-size:9pt;color:#555;margin:0 0 20pt"><strong>Subject:</strong> ${c.subject}</p>
+    <div>${withBreaks}</div>
+  `;
+}
+
+// ── main component ─────────────────────────────────────────────
 function Tailor() {
   const { id } = useParams<{ id: string }>();
   const [ai] = useState(loadAiSettings);
   const [tailor, setTailor] = useState<TailorResult | null>(null);
+  const [jobTitle, setJobTitle] = useState("");
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
-  const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api<{ tailor: TailorResult | null }>(`/api/jobs/${id}/tailor`)
-      .then((r) => setTailor(r.tailor))
-      .catch(() => setTailor(null))
+    Promise.all([
+      api<{ tailor: TailorResult | null }>(`/api/jobs/${id}/tailor`),
+      api<{ job: { title: string } }>(`/api/jobs/${id}`),
+    ])
+      .then(([t, j]) => { setTailor(t.tailor); setJobTitle(j.job.title); })
+      .catch(() => undefined)
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -44,57 +106,60 @@ function Tailor() {
     }
   }
 
-  function printCv() { window.print(); }
+  const btn = "rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900";
 
   return (
     <>
-      {/* Screen-only header */}
-      <div className="print:hidden">
-        <Link href={`/jobs/${id}`} className="text-sm text-neutral-500 underline">&larr; Back to job</Link>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold">Tailored documents</h1>
-          <div className="flex gap-2">
-            {tailor && (
-              <button onClick={printCv} className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900">
-                Export PDF
+      <Link href={`/jobs/${id}`} className="text-sm text-neutral-500 underline">&larr; Back to job</Link>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Tailored documents</h1>
+        <div className="flex flex-wrap gap-2">
+          {tailor && (
+            <>
+              <button onClick={() => printWindow(`CV — ${jobTitle}`, cvHtml(tailor.tailoredCv, jobTitle))} className={btn}>
+                Export CV
               </button>
-            )}
-            <button
-              onClick={generate}
-              disabled={!ai || generating}
-              className="rounded-md bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
-            >
-              {generating ? "Generating…" : tailor ? "Regenerate" : "Generate"}
-            </button>
-          </div>
+              <button onClick={() => printWindow(`Cover Letter — ${jobTitle}`, coverHtml(tailor.coverLetter, jobTitle))} className={btn}>
+                Export Cover Letter
+              </button>
+            </>
+          )}
+          <button
+            onClick={generate}
+            disabled={!ai || generating}
+            className="rounded-md bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
+          >
+            {generating ? "Generating…" : tailor ? "Regenerate" : "Generate"}
+          </button>
         </div>
-        {!ai && (
-          <p className="mt-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Connect an AI provider first. <Link href="/settings" className="font-medium underline">AI settings</Link>
-          </p>
-        )}
-        {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
-        {loading && <p className="mt-6 text-sm text-neutral-500">Loading…</p>}
-        {!loading && !tailor && !generating && (
-          <p className="mt-6 text-sm text-neutral-500">No documents generated yet. Click Generate to create a tailored CV summary and cover letter for this job.</p>
-        )}
       </div>
 
-      {/* Printable document */}
+      {!ai && (
+        <p className="mt-3 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Connect an AI provider first. <Link href="/settings" className="font-medium underline">AI settings</Link>
+        </p>
+      )}
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+      {loading && <p className="mt-6 text-sm text-neutral-500">Loading…</p>}
+      {!loading && !tailor && !generating && (
+        <p className="mt-6 text-sm text-neutral-500">No documents yet. Click Generate to create a tailored CV and cover letter for this job.</p>
+      )}
+
       {tailor && (
-        <div ref={printRef} className="mt-8 space-y-10 print:mt-0">
-          {/* CV section */}
+        <div className="mt-8 space-y-10">
+          {/* CV */}
           <section>
-            <h2 className="border-b border-neutral-200 pb-2 text-xl font-semibold print:border-black">Tailored CV</h2>
+            <h2 className="border-b border-neutral-200 pb-2 text-xl font-semibold">Tailored CV</h2>
 
             <div className="mt-4">
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500 print:text-black">Professional Summary</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Professional Summary</h3>
               <p className="mt-2 leading-relaxed">{tailor.tailoredCv.summary}</p>
             </div>
 
             {tailor.tailoredCv.experienceHighlights.length > 0 && (
               <div className="mt-6">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500 print:text-black">Experience Highlights</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Experience Highlights</h3>
                 {tailor.tailoredCv.experienceHighlights.map((exp, i) => (
                   <div key={i} className="mt-4">
                     <p className="font-medium">{exp.role} <span className="text-neutral-500">· {exp.company}</span></p>
@@ -108,19 +173,19 @@ function Tailor() {
 
             <div className="mt-6 grid gap-6 sm:grid-cols-2">
               <div>
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500 print:text-black">Skills to Highlight</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Skills to Highlight</h3>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {tailor.tailoredCv.skillsToEmphasise.map((s) => (
-                    <span key={s} className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs text-emerald-800 print:border print:border-black print:bg-transparent print:text-black">{s}</span>
+                    <span key={s} className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs text-emerald-800">{s}</span>
                   ))}
                 </div>
               </div>
               {tailor.tailoredCv.skillsToDeemphasise.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500 print:text-black">De-emphasise</h3>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">De-emphasise</h3>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {tailor.tailoredCv.skillsToDeemphasise.map((s) => (
-                      <span key={s} className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs text-neutral-500 line-through print:border print:border-neutral-400 print:bg-transparent">{s}</span>
+                      <span key={s} className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs text-neutral-400 line-through">{s}</span>
                     ))}
                   </div>
                 </div>
@@ -128,44 +193,31 @@ function Tailor() {
             </div>
 
             {tailor.tailoredCv.keywordsAdded.length > 0 && (
-              <div className="mt-4 print:hidden">
-                <p className="text-xs text-neutral-500">
-                  <span className="font-medium">Keywords woven in:</span>{" "}
-                  {tailor.tailoredCv.keywordsAdded.join(", ")}
-                </p>
-              </div>
+              <p className="mt-4 text-xs text-neutral-500">
+                <span className="font-medium">Keywords added:</span> {tailor.tailoredCv.keywordsAdded.join(", ")}
+              </p>
             )}
 
-            <details className="mt-4 print:hidden">
-              <summary className="cursor-pointer text-sm text-neutral-500 hover:text-neutral-700">Tailoring notes</summary>
-              <p className="mt-2 text-sm text-neutral-600">{tailor.tailoredCv.tailoringNotes}</p>
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm text-neutral-400 hover:text-neutral-600">Tailoring notes</summary>
+              <p className="mt-2 text-sm text-neutral-500">{tailor.tailoredCv.tailoringNotes}</p>
             </details>
           </section>
 
-          {/* Cover letter section */}
-          <section className="print:break-before-page">
-            <h2 className="border-b border-neutral-200 pb-2 text-xl font-semibold print:border-black">Cover Letter</h2>
-            <p className="mt-3 text-sm text-neutral-500 print:hidden">
-              Subject: <span className="font-medium text-neutral-900">{tailor.coverLetter.subject}</span>
+          {/* Cover Letter */}
+          <section>
+            <h2 className="border-b border-neutral-200 pb-2 text-xl font-semibold">Cover Letter</h2>
+            <p className="mt-3 text-sm text-neutral-500">
+              Subject: <span className="font-medium text-neutral-900 dark:text-neutral-100">{tailor.coverLetter.subject}</span>
             </p>
             <div className="mt-4 whitespace-pre-wrap leading-relaxed">{tailor.coverLetter.body}</div>
-            <details className="mt-4 print:hidden">
-              <summary className="cursor-pointer text-sm text-neutral-500 hover:text-neutral-700">Tone notes</summary>
-              <p className="mt-2 text-sm text-neutral-600">{tailor.coverLetter.toneNotes}</p>
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm text-neutral-400 hover:text-neutral-600">Tone notes</summary>
+              <p className="mt-2 text-sm text-neutral-500">{tailor.coverLetter.toneNotes}</p>
             </details>
           </section>
         </div>
       )}
-
-      {/* Print stylesheet injected via style tag */}
-      <style>{`
-        @media print {
-          body { font-size: 11pt; color: #000; }
-          .print\\:hidden { display: none !important; }
-          .print\\:break-before-page { break-before: page; }
-          a[href]::after { content: none; }
-        }
-      `}</style>
     </>
   );
 }
