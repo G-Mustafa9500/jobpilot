@@ -28,7 +28,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   openai: {
     id: "openai",
     label: "OpenAI",
-    defaultModel: "gpt-4o-mini",
+    defaultModel: "gpt-4.1",
     keyHint: "sk-...",
     keysUrl: "https://platform.openai.com/api-keys",
     note: "Works well. Output quality may vary slightly.",
@@ -36,7 +36,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   openrouter: {
     id: "openrouter",
     label: "OpenRouter",
-    defaultModel: "openai/gpt-4o-mini",
+    defaultModel: "anthropic/claude-sonnet-5.5",
     keyHint: "sk-or-...",
     keysUrl: "https://openrouter.ai/keys",
     note: "One key for many models. Enter any model ID from openrouter.ai/models.",

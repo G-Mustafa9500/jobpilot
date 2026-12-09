@@ -12,12 +12,33 @@ let sitesInfo = { sites: {}, state: {} };
 let run = { active: false, stop: false };
 const loginWaiters = {}; // site id -> resolve()
 
-const DEFAULT_MODELS = {
-  anthropic: "claude-sonnet-5-5",
-  openai: "gpt-4o-mini",
-  openrouter: "openai/gpt-4o-mini",
-  google: "gemini-2.0-flash",
+// First entry of each list is the recommended model for JobPilot's work
+// (reading a CV into JSON and scoring job fit). Prices are per 1M tokens (input/output).
+const MODEL_OPTIONS = {
+  anthropic: [
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 — Recommended" },
+    { id: "claude-haiku-5-5",  label: "Claude Haiku 5.5 — cheapest and fastest" },
+    { id: "claude-opus-5-5",   label: "Claude Opus 5.5 — highest quality, costs more" },
+  ],
+  openai: [
+    { id: "gpt-4.1",      label: "GPT-4.1 — Recommended" },
+    { id: "gpt-4.1-mini", label: "GPT-4.1 mini — cheaper" },
+    { id: "gpt-4o-mini",  label: "GPT-4o mini — cheapest" },
+  ],
+  openrouter: [
+    { id: "anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5 — Recommended ($2 / $10)" },
+    { id: "anthropic/claude-haiku-5.5",  label: "Claude Haiku 5.5 — cheapest Claude ($0.10 / $0.50)" },
+    { id: "anthropic/claude-opus-5.5",   label: "Claude Opus 5.5 — highest quality ($4 / $20)" },
+    { id: "openai/gpt-4.1",              label: "GPT-4.1 ($2 / $8)" },
+    { id: "google/gemini-3.6-flash",     label: "Gemini 3.6 Flash ($0.75 / $3.75)" },
+    { id: "deepseek/deepseek-v3.2",      label: "DeepSeek V3.2 — budget ($0.28 / $0.42)" },
+    { id: "openai/gpt-4o-mini",          label: "GPT-4o mini ($0.15 / $0.60)" },
+  ],
+  google: [
+    { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash — Recommended (free tier available)" },
+  ],
 };
+const OTHER_MODEL = "__other";
 
 // ── Init ───────────────────────────────────────────────────────
 (async function init() {
@@ -545,16 +566,37 @@ function updateConnectionBadge(state) {
 function loadAiForm() {
   const provider = settings.aiProvider || "anthropic";
   document.getElementById("set-ai-provider").value = provider;
-  document.getElementById("set-ai-model").value = settings.aiModel || DEFAULT_MODELS[provider];
+  fillModelPicker(provider, settings.aiModel);
   const keys = (settings.aiKeys || []).length ? settings.aiKeys : settings.aiKey ? [settings.aiKey] : [];
   document.getElementById("set-ai-keys").value = keys.join("\n");
 }
 
-document.getElementById("set-ai-provider").addEventListener("change", (e) => {
-  const model = document.getElementById("set-ai-model");
-  if (!model.value.trim() || Object.values(DEFAULT_MODELS).includes(model.value.trim())) {
-    model.value = DEFAULT_MODELS[e.target.value];
+// The dropdown lists the recommended models; "Other" reveals a text box for any model ID.
+function fillModelPicker(provider, current) {
+  const pick = document.getElementById("set-ai-model-pick");
+  const custom = document.getElementById("set-ai-model");
+  const list = MODEL_OPTIONS[provider] || [];
+  pick.innerHTML = list.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("") +
+    `<option value="${OTHER_MODEL}">Other… (type a model ID)</option>`;
+  const known = current && list.some((m) => m.id === current);
+  if (!current || known) {
+    pick.value = current || list[0]?.id || OTHER_MODEL;
+    custom.value = pick.value === OTHER_MODEL ? "" : pick.value;
+  } else {
+    pick.value = OTHER_MODEL;
+    custom.value = current;
   }
+  custom.style.display = pick.value === OTHER_MODEL ? "" : "none";
+}
+
+document.getElementById("set-ai-model-pick").addEventListener("change", (e) => {
+  const custom = document.getElementById("set-ai-model");
+  if (e.target.value === OTHER_MODEL) { custom.style.display = ""; custom.value = ""; custom.focus(); }
+  else { custom.style.display = "none"; custom.value = e.target.value; }
+});
+
+document.getElementById("set-ai-provider").addEventListener("change", (e) => {
+  fillModelPicker(e.target.value, "");
 });
 
 document.getElementById("btn-save-ai").addEventListener("click", async () => {
@@ -562,6 +604,7 @@ document.getElementById("btn-save-ai").addEventListener("click", async () => {
   const aiModel = document.getElementById("set-ai-model").value.trim();
   const aiKeys = [...new Set(document.getElementById("set-ai-keys").value.split("\n").map((k) => k.trim()).filter(Boolean))];
 
+  if (!aiModel) { showAlert("ai-alert", "error", "Choose a model, or type a model ID under Other."); return; }
   if (!/^[\w.:/-]+$/.test(aiModel)) { showAlert("ai-alert", "error", "Enter a valid model name."); return; }
   if (!aiKeys.length) { showAlert("ai-alert", "error", "Add at least one API key."); return; }
   if (aiKeys.length > 20) { showAlert("ai-alert", "error", "You can save up to 20 keys."); return; }
