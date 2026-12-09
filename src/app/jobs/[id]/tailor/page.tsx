@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { aiHeaders, api, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
+import { api, apiWithAi, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
 import type { TailorResult } from "@/lib/tailorSchema";
 
 function TailorPageInner() {
@@ -94,9 +94,8 @@ function Tailor() {
     setError("");
     setGenerating(true);
     try {
-      const r = await api<{ tailor: TailorResult }>(`/api/jobs/${id}/tailor`, {
+      const r = await apiWithAi<{ tailor: TailorResult }>(`/api/jobs/${id}/tailor`, ai, {
         method: "POST",
-        headers: aiHeaders(ai),
       });
       setTailor(r.tailor);
     } catch (e) {

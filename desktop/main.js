@@ -6,6 +6,20 @@ const store = new Store();
 
 let mainWin = null;
 let scraperWin = null; // hidden window for job site browsing
+let loginSite = null;  // site whose login window is currently open
+let loginOpenedAt = 0;
+let jpToken = null;    // JobPilot session token, kept in the main process only
+
+const FREE_PLAN = { name: "Free", dailyFinds: 10, autoApply: false };
+
+const SITES = {
+  linkedin:  { label: "LinkedIn",  loginUrl: "https://www.linkedin.com/login" },
+  indeed:    { label: "Indeed",    loginUrl: "https://secure.indeed.com/account/login" },
+  glassdoor: { label: "Glassdoor", loginUrl: "https://www.glassdoor.com/profile/login_input.htm" },
+  bayt:      { label: "Bayt",      loginUrl: "https://www.bayt.com/en/login/" },
+};
+
+const keyCooldown = new Map(); // api key -> timestamp until which it is skipped
 
 // ── Main window ──────────────────────────────────────────────
 function createMainWindow() {
@@ -47,7 +61,23 @@ function ensureScraperWindow(visible = false) {
     },
   });
 
-  scraperWin.on("closed", () => { scraperWin = null; });
+  scraperWin.on("closed", async () => {
+    scraperWin = null;
+    const site = loginSite;
+    loginSite = null;
+    if (!site) return;
+    // LinkedIn: verify via its auth cookie. Other sites can't be verified, so a window
+    // closed within 15s is treated as "skipped" rather than "logged in".
+    let loggedIn = Date.now() - loginOpenedAt > 15_000;
+    if (site === "linkedin") {
+      const c = await session.defaultSession.cookies.get({ name: "li_at" }).catch(() => []);
+      loggedIn = c.length > 0;
+    }
+    const sites = store.get("sites", {});
+    sites[site] = { loggedIn, at: Date.now() };
+    store.set("sites", sites);
+    if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send("scraper:login-closed", { site, loggedIn });
+  });
   return scraperWin;
 }
 
@@ -68,6 +98,13 @@ ipcMain.handle("settings:set", (_, data) => {
       if (typeof val !== "string") return false;
       store.set(key, val);
     }
+  }
+
+  if ("aiKeys" in data) {
+    const k = data.aiKeys;
+    if (!Array.isArray(k) || k.length > 20) return false;
+    if (!k.every((x) => typeof x === "string" && x.length >= 8 && x.length <= 400)) return false;
+    store.set("aiKeys", k);
   }
 
   if ("rules" in data) {
@@ -105,30 +142,164 @@ ipcMain.handle("shell:open", (_, url) => {
 
 // Open job site for login — user logs in normally, we store the session
 ipcMain.handle("scraper:open-login", (_, site) => {
-  const urls = {
-    linkedin: "https://www.linkedin.com/login",
-    indeed:   "https://secure.indeed.com/account/login",
-  };
-  const target = urls[site];
+  const target = Object.hasOwn(SITES, site) ? SITES[site].loginUrl : null;
   if (!target) return { error: "Unknown site." };
 
   const win = ensureScraperWindow(true);
+  loginSite = site;
+  loginOpenedAt = Date.now();
   win.loadURL(target);
-  win.setTitle(`JobPilot — Log in to ${site}`);
+  win.setTitle(`JobPilot — Log in to ${SITES[site].label}`);
   return { ok: true };
+});
+
+ipcMain.handle("sites:get", () => ({ sites: SITES, state: store.get("sites", {}) }));
+ipcMain.handle("plan:get", () => FREE_PLAN);
+
+// ── Daily quota (free plan) ───────────────────────────────────
+const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
+function quotaState() {
+  const q = store.get("quota", {});
+  const used = q.date === today() ? q.used || 0 : 0;
+  return { used, limit: FREE_PLAN.dailyFinds, remaining: Math.max(0, FREE_PLAN.dailyFinds - used) };
+}
+ipcMain.handle("quota:get", () => quotaState());
+ipcMain.handle("quota:consume", () => {
+  const { used } = quotaState();
+  store.set("quota", { date: today(), used: used + 1 });
+  return quotaState();
+});
+
+// ── JobPilot web app access (main process: no CORS, no forbidden headers) ──
+function jpBase() {
+  const raw = String(store.get("jpUrl", "")).trim().replace(/\/$/, "");
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return null;
+  return u.origin;
+}
+
+async function jpLoginMain() {
+  const base = jpBase();
+  const email = store.get("jpEmail", "");
+  const password = store.get("jpPassword", "");
+  if (!base || !email || !password) return { error: "Enter your JobPilot URL, email and password in Settings." };
+  try {
+    const r = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data.token) { jpToken = null; return { error: data.error || `Login failed (HTTP ${r.status}).` }; }
+    jpToken = data.token;
+    return { ok: true };
+  } catch {
+    jpToken = null;
+    return { error: "Could not reach the JobPilot server." };
+  }
+}
+ipcMain.handle("jp:connect", () => jpLoginMain());
+
+const apiPathOk = (p) => typeof p === "string" && /^\/api\/[A-Za-z0-9/_\-.]*$/.test(p) && !p.includes("..") && !p.includes("//");
+
+async function rawApi(base, { path: p, method, body }, aiHeaders) {
+  const r = await fetch(base + p, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: `jp_session=${jpToken}`,
+      ...aiHeaders,
+    },
+    body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+    signal: AbortSignal.timeout(120_000),
+  });
+  const data = await r.json().catch(() => ({}));
+  return { status: r.status, ok: r.ok, data };
+}
+
+ipcMain.handle("jp:api", async (_, req) => {
+  const base = jpBase();
+  if (!base) return { status: 0, ok: false, data: { error: "Set a valid JobPilot URL in Settings." } };
+  if (!req || !apiPathOk(req.path) || (req.method !== "GET" && req.method !== "POST")) {
+    return { status: 0, ok: false, data: { error: "Invalid request." } };
+  }
+  if (!jpToken) {
+    const l = await jpLoginMain();
+    if (l.error) return { status: 401, ok: false, data: { error: l.error } };
+  }
+
+  try {
+    if (!req.ai) {
+      let res = await rawApi(base, req, {});
+      if (res.status === 401 && jpToken && !(await jpLoginMain()).error) res = await rawApi(base, req, {});
+      return res;
+    }
+
+    // AI request: try each saved key; skip ones that are rate-limited or rejected.
+    const provider = store.get("aiProvider", "");
+    const model = store.get("aiModel", "");
+    let keys = store.get("aiKeys", []);
+    if (!keys.length && store.get("aiKey", "")) keys = [store.get("aiKey")];
+    if (!provider || !model || !keys.length) {
+      return { status: 400, ok: false, data: { error: "Add your AI provider, model and API key in Settings." } };
+    }
+    const now = Date.now();
+    let last = null;
+    let tried = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if ((keyCooldown.get(key) || 0) > now) continue;
+      tried++;
+      const hdr = { "x-ai-provider": provider, "x-ai-key": key, "x-ai-model": model };
+      let res = await rawApi(base, req, hdr);
+      if (res.status === 401 && /sign in/i.test(res.data?.error || "") && !(await jpLoginMain()).error) {
+        res = await rawApi(base, req, hdr);
+      }
+      if (res.status === 429) { keyCooldown.set(key, now + 15 * 60_000); last = res; continue; }
+      if (res.status === 401 && /API key/i.test(res.data?.error || "")) { keyCooldown.set(key, now + 24 * 3_600_000); last = res; continue; }
+      return { ...res, keyNumber: i + 1, keyCount: keys.length };
+    }
+    return {
+      status: last?.status || 429,
+      ok: false,
+      allKeysExhausted: true,
+      data: { error: tried ? "All your API keys are rate-limited or invalid. Add another key in Settings, or try again later." : "All API keys are cooling down after hitting their limit. Try again in a few minutes or add another key." },
+    };
+  } catch {
+    return { status: 0, ok: false, data: { error: "Request to JobPilot failed or timed out." } };
+  }
 });
 
 // Search LinkedIn jobs
 ipcMain.handle("scraper:search", async (_, { site, query, location, remote }) => {
   try {
+    if (typeof query !== "string" || !query.trim() || query.length > 200) return { error: "Invalid search." };
+    if (typeof location !== "string" || location.length > 200) return { error: "Invalid location." };
+    if (!Object.hasOwn(SITES, site) && site !== "remotive") return { error: "Unknown site." };
     const win = ensureScraperWindow(false);
     const url = buildSearchUrl(site, query, location, remote);
     await loadUrl(win, url);
     await wait(2500); // let page render
 
+    // Without a session LinkedIn sends the search to its login wall or its home page; a real
+    // results page always stays under /jobs/.
+    const needsLogin = () => site === "linkedin" && !/^https:\/\/www\.linkedin\.com\/jobs\//.test(win.webContents.getURL());
+    if (needsLogin()) {
+      return { error: "LinkedIn session not found. Open Login Manager → LinkedIn and log in again." };
+    }
+    const blocked = await waitPastChallenge(win, SITES[site]?.label || site);
+    if (blocked) return { error: blocked };
+
     const jobs = await win.webContents.executeJavaScript(
       getExtractScript(site)
     );
+    // LinkedIn can redirect to its login wall after the page finished loading.
+    if (!jobs.length && needsLogin()) {
+      return { error: "LinkedIn session not found. Open Login Manager → LinkedIn and log in again." };
+    }
     return { jobs };
   } catch (err) {
     return { error: err.message };
@@ -138,12 +309,24 @@ ipcMain.handle("scraper:search", async (_, { site, query, location, remote }) =>
 // Fetch full job description from a job URL
 ipcMain.handle("scraper:fetch-job", async (_, { url }) => {
   try {
+    let parsed;
+    try { parsed = new URL(url); } catch { return { error: "Invalid URL." }; }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return { error: "Invalid URL." };
     const win = ensureScraperWindow(false);
     await loadUrl(win, url);
     await wait(2000);
+    const blocked = await waitPastChallenge(win, parsed.hostname);
+    if (blocked) return { error: blocked };
 
     const data = await win.webContents.executeJavaScript(`
-      (function() {
+      (async function() {
+        // Wait (up to ~10s) for the description to render on JS-heavy sites
+        const sel = ".jobs-description__content, .jobs-box__html-content, #job-details, .show-more-less-html__markup, #jobDescriptionText, [data-test='jobDescriptionContent'], [class*=JobDetails_jobDescription], .t-break";
+        for (let i = 0; i < 20; i++) {
+          const el = document.querySelector(sel);
+          if ((el && el.innerText.trim().length > 200) || document.querySelector('script[type="application/ld+json"]')) break;
+          await new Promise(r => setTimeout(r, 500));
+        }
         // Try JSON-LD first
         const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]'))
           .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } })
@@ -156,7 +339,7 @@ ipcMain.handle("scraper:fetch-job", async (_, { url }) => {
         // Fallback: heuristic
         const title = document.querySelector("h1")?.innerText?.trim() || document.title;
         const desc = document.querySelector(
-          "[class*=description],[class*=jobDescription],[id*=jobDescription],article,main"
+          sel + ",[class*=description],[class*=jobDescription],[id*=jobDescription],article,main"
         )?.innerText?.trim() || document.body.innerText.trim();
         return { title, company: "", description: desc.slice(0, 20000) };
       })()
@@ -173,6 +356,7 @@ const ALLOWED_APPLY_FIELDS = new Set(["first name", "last name", "email", "phone
 // Auto-apply: fill form fields on job application page
 ipcMain.handle("scraper:auto-apply", async (_, { url, fields }) => {
   try {
+    if (!FREE_PLAN.autoApply) return { error: "Auto-apply is not available on the Free plan." };
     // Validate URL
     if (typeof url !== "string") return { error: "Invalid URL." };
     let parsedUrl;
@@ -227,22 +411,70 @@ function buildSearchUrl(site, query, location, remote) {
     return `https://www.linkedin.com/jobs/search/?keywords=${q}&location=${l}${remote ? "&f_WT=2" : ""}`;
   }
   if (site === "indeed") {
-    return `https://www.indeed.com/jobs?q=${q}&l=${l}${remote ? "&remotejob=032b3046-06a3-4876-8dfd-474eb5e7ed11" : ""}`;
+    const loc = (location || "").toLowerCase();
+    const domains = { pakistan: "pk", karachi: "pk", lahore: "pk", islamabad: "pk", uae: "ae", dubai: "ae", "abu dhabi": "ae",
+      saudi: "sa", riyadh: "sa", jeddah: "sa", india: "in", "united kingdom": "uk", london: "uk", canada: "ca", toronto: "ca" };
+    const hit = Object.keys(domains).find((k) => loc.includes(k));
+    return `https://${hit ? domains[hit] : "www"}.indeed.com/jobs?q=${q}&l=${l}${remote ? "&remotejob=032b3046-06a3-4876-8dfd-474eb5e7ed11" : ""}`;
+  }
+  if (site === "glassdoor") {
+    return `https://www.glassdoor.com/Job/jobs.htm?sc.keyword=${q}&locKeyword=${l}${remote ? "&remoteWorkType=1" : ""}`;
+  }
+  if (site === "bayt") {
+    const slug = query.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "jobs";
+    const loc = (location || "").toLowerCase();
+    const countries = { pakistan: "pakistan", karachi: "pakistan", lahore: "pakistan", islamabad: "pakistan",
+      uae: "uae", dubai: "uae", "abu dhabi": "uae", saudi: "saudi-arabia", riyadh: "saudi-arabia", jeddah: "saudi-arabia",
+      qatar: "qatar", doha: "qatar", kuwait: "kuwait", bahrain: "bahrain", oman: "oman", egypt: "egypt", cairo: "egypt", jordan: "jordan" };
+    const hit = Object.keys(countries).find((k) => loc.includes(k));
+    return `https://www.bayt.com/en/${hit ? countries[hit] : "international"}/jobs/${slug}-jobs/`;
   }
   return `https://remotive.com/remote-jobs?search=${q}`;
 }
 
 function getExtractScript(site) {
   if (site === "linkedin") {
+    // LinkedIn's class names and URL shapes change often, so collect job ids from several signals:
+    // data attributes, /jobs/view/<id> or /jobs/view/<slug>-<id> links, and currentJobId= links.
     return `
-      (function() {
-        const cards = Array.from(document.querySelectorAll(".job-card-container, .jobs-search-results__list-item"));
-        return cards.slice(0, 25).map(card => ({
-          title: card.querySelector(".job-card-list__title, .base-search-card__title")?.innerText?.trim() || "",
-          company: card.querySelector(".job-card-container__company-name, .base-search-card__subtitle")?.innerText?.trim() || "",
-          location: card.querySelector(".job-card-container__metadata-item, .job-search-card__location")?.innerText?.trim() || "",
-          url: card.querySelector("a[href*='/jobs/view/']")?.href || "",
-        })).filter(j => j.title && j.url);
+      (async function() {
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        const SEL = "[data-occludable-job-id], [data-job-id], [data-entity-urn*='jobPosting'], a[href*='/jobs/view/'], a[href*='currentJobId=']";
+        const collect = () => {
+          const found = new Map();
+          for (const el of document.querySelectorAll(SEL)) {
+            const raw = el.getAttribute("data-occludable-job-id") || el.getAttribute("data-job-id") ||
+                        el.getAttribute("data-entity-urn") || el.getAttribute("href") || "";
+            const id = (raw.match(/currentJobId=(\\d{6,})/) || raw.match(/(\\d{6,})/) || [])[1];
+            if (id && !found.has(id)) found.set(id, el);
+          }
+          return found;
+        };
+        for (let i = 0; i < 30 && collect().size === 0; i++) await sleep(500);
+
+        const list = document.querySelector(".jobs-search-results-list, .scaffold-layout__list > div, .scaffold-layout__list");
+        for (let i = 0; i < 6; i++) {
+          if (list) list.scrollTop = list.scrollHeight; else window.scrollBy(0, 1500);
+          await sleep(600);
+        }
+
+        const clean = (s) => (s || "").split("\\n")[0].replace(/ with verification$/i, "").trim();
+        const jobs = [];
+        for (const [id, el] of collect()) {
+          const card = el.closest("li, [data-occludable-job-id], [data-job-id], .base-card, .job-card-container") || el;
+          const title = clean(
+            card.querySelector(".job-card-list__title--link, .job-card-list__title, .base-search-card__title")?.innerText ||
+            card.querySelector("a[aria-label]")?.getAttribute("aria-label") ||
+            card.querySelector("strong")?.innerText || ""
+          );
+          if (!title) continue;
+          const lines = (card.innerText || "").split("\\n").map(s => s.trim()).filter(Boolean).filter(s => !s.startsWith(title));
+          const company = clean(card.querySelector(".artdeco-entity-lockup__subtitle, .base-search-card__subtitle, .job-card-container__primary-description")?.innerText) || lines[0] || "";
+          const location = clean(card.querySelector(".artdeco-entity-lockup__caption, .job-search-card__location, .job-card-container__metadata-item")?.innerText) || lines[1] || "";
+          jobs.push({ title, company, location, url: "https://www.linkedin.com/jobs/view/" + id + "/" });
+          if (jobs.length >= 25) break;
+        }
+        return jobs;
       })()
     `;
   }
@@ -254,19 +486,79 @@ function getExtractScript(site) {
           title: card.querySelector("[data-testid='jobTitle'] span, .jobTitle span")?.innerText?.trim() || "",
           company: card.querySelector("[data-testid='company-name'], .companyName")?.innerText?.trim() || "",
           location: card.querySelector("[data-testid='text-location'], .companyLocation")?.innerText?.trim() || "",
-          url: "https://www.indeed.com" + (card.querySelector("a[data-jk]")?.getAttribute("href") || ""),
+          url: (() => { const h = card.querySelector("a[data-jk]")?.getAttribute("href"); return h ? new URL(h, location.href).href : ""; })(),
         })).filter(j => j.title);
+      })()
+    `;
+  }
+  if (site === "glassdoor") {
+    return `
+      (async function() {
+        for (let i = 0; i < 30 && !document.querySelector('li[data-test="jobListing"]'); i++) await new Promise(r => setTimeout(r, 500));
+        return Array.from(document.querySelectorAll('li[data-test="jobListing"]')).slice(0, 25).map(li => {
+          const url = li.querySelector('a[data-test="job-link"]')?.href || "";
+          const id = (url.match(/jobListingId=(\\d+)/) || [])[1];
+          return {
+            title: li.querySelector('[data-test="job-title"]')?.innerText?.trim() || "",
+            company: (li.querySelector('[class*="EmployerProfile_compactEmployerName"], [class*="employerName"]')?.innerText || li.innerText.split("\\n")[0] || "").split("\\n")[0].trim(),
+            location: li.querySelector('[data-test="emp-location"]')?.innerText?.trim() || "",
+            url: id ? "https://www.glassdoor.com/partner/jobListing.htm?jobListingId=" + id : url,
+          };
+        }).filter(j => j.title && j.url);
+      })()
+    `;
+  }
+  if (site === "bayt") {
+    return `
+      (async function() {
+        for (let i = 0; i < 30 && !document.querySelector('li[data-js-job]'); i++) await new Promise(r => setTimeout(r, 500));
+        return Array.from(document.querySelectorAll('li[data-js-job]')).slice(0, 25).map(li => {
+          const lines = li.innerText.split("\\n").map(s => s.trim()).filter(Boolean);
+          return {
+            title: li.querySelector("h2")?.innerText?.trim() || "",
+            company: lines[1] || "",
+            location: lines.find((l, i) => i > 1 && l.length < 40 && !/^summary:/i.test(l) && !/ago$/i.test(l) && l.toLowerCase() !== "remote") || "",
+            url: li.querySelector("h2 a, a[href*='/jobs/']")?.href || "",
+          };
+        }).filter(j => j.title && j.url);
       })()
     `;
   }
   return "[]";
 }
 
-function loadUrl(win, url) {
+// Cloudflare-style human verification. We never try to solve it: we give a non-interactive
+// check a few seconds to pass on its own, otherwise ask the user to complete it themselves.
+async function waitPastChallenge(win, label) {
+  const check = () => win.webContents.executeJavaScript(
+    `document.title.includes("Just a moment") || !!document.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-running, #challenge-form, .cf-turnstile')`
+  ).catch(() => false);
+  for (let i = 0; i < 8; i++) {
+    if (!(await check())) return null;
+    await wait(1000);
+  }
+  return `${label} is asking for a human verification check. Open Login Manager → ${label}, complete the check in the window, close it, then try again.`;
+}
+
+function loadUrl(win, url, timeoutMs = 45_000) {
   return new Promise((resolve, reject) => {
-    win.webContents.once("did-finish-load", resolve);
-    win.webContents.once("did-fail-load", (_, code, desc) => reject(new Error(desc)));
-    win.loadURL(url);
+    const wc = win.webContents;
+    const finish = (fn, arg) => {
+      clearTimeout(timer);
+      wc.removeListener("did-finish-load", onOk);
+      wc.removeListener("did-fail-load", onFail);
+      fn(arg);
+    };
+    const onOk = () => finish(resolve);
+    // -3 = ERR_ABORTED: fired when a redirect replaces the navigation; the real load follows.
+    const onFail = (_e, code, desc, _url, isMainFrame) => {
+      if (code === -3 || isMainFrame === false) return;
+      finish(reject, new Error(desc));
+    };
+    const timer = setTimeout(() => finish(reject, new Error("The page took too long to load.")), timeoutMs);
+    wc.on("did-finish-load", onOk);
+    wc.on("did-fail-load", onFail);
+    win.loadURL(url).catch(() => {}); // failures are reported through did-fail-load / the timeout
   });
 }
 

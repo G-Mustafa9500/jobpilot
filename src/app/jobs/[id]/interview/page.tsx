@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { aiHeaders, loadAiSettings } from "@/lib/ai/clientStore";
+import { apiWithAi, loadAiSettings } from "@/lib/ai/clientStore";
 
 type QA = { question: string; answer: string; tip: string };
 
@@ -24,17 +24,20 @@ function InterviewPrepPageInner() {
     setBusy(true);
     setError("");
     const settings = loadAiSettings();
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      ...(settings ? aiHeaders(settings) : {}),
-    };
-
-    const r = await fetch(`/api/jobs/${id}/interview`, { method: "POST", headers });
-    const d = await r.json();
-    setBusy(false);
-    if (!r.ok) { setError(d.error ?? "Failed."); return; }
-    setQa(d.interview ?? []);
-    setOpen(0);
+    if (!settings) {
+      setBusy(false);
+      setError("Add your AI API key in AI settings first.");
+      return;
+    }
+    try {
+      const d = await apiWithAi<{ interview?: QA[] }>(`/api/jobs/${id}/interview`, settings, { method: "POST" });
+      setQa(d.interview ?? []);
+      setOpen(0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

@@ -5,27 +5,50 @@
 let settings = {};
 let rules = {};
 let searchResults = [];
-let jpToken = null; // JobPilot session cookie from login
+let homeResults = [];
+let plan = { name: "Free", dailyFinds: 10, autoApply: false };
+let connected = false;
+let sitesInfo = { sites: {}, state: {} };
+let run = { active: false, stop: false };
+const loginWaiters = {}; // site id -> resolve()
+
+const DEFAULT_MODELS = {
+  anthropic: "claude-sonnet-5-5",
+  openai: "gpt-4o-mini",
+  openrouter: "openai/gpt-4o-mini",
+  google: "gemini-2.0-flash",
+};
 
 // ── Init ───────────────────────────────────────────────────────
 (async function init() {
   settings = await jp.getSettings();
   rules = settings.rules || {};
+  plan = await jp.planGet();
   loadSettingsForm();
+  loadAiForm();
   loadRulesForm();
+  loadHomeForm();
   updateConnectionBadge();
+  await refreshSites();
+  await refreshHome();
   if (settings.jpUrl && settings.jpEmail && settings.jpPassword) {
-    await jpLogin(); // auto-connect on start
+    await connectJp();
+    refreshHome();
   }
 })();
 
 // ── Page / Tab navigation ──────────────────────────────────────
+function showPage(name) {
+  document.querySelector(`.nav-item[data-page="${name}"]`)?.click();
+}
+
 document.querySelectorAll(".nav-item[data-page]").forEach((el) => {
   el.addEventListener("click", () => {
     document.querySelectorAll(".nav-item").forEach((n) => n.classList.remove("active"));
     document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
     el.classList.add("active");
     document.getElementById(`page-${el.dataset.page}`).classList.add("active");
+    if (el.dataset.page === "home") refreshHome();
   });
 });
 
@@ -39,7 +62,29 @@ document.querySelectorAll(".tab[data-tab]").forEach((el) => {
   });
 });
 
-// ── Search ─────────────────────────────────────────────────────
+// One delegated handler for every dynamic button. Inline onclick="" is blocked by the page CSP.
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.disabled) return;
+  const act = el.dataset.act;
+  if (act === "view-manual") openExternal(searchResults[+el.dataset.i]?.url);
+  else if (act === "analyze-manual") analyzeManual(+el.dataset.i, el);
+  else if (act === "view-home") openExternal(homeResults[+el.dataset.i]?.url);
+  else if (act === "open-jp") openJobPilotJob(homeResults[+el.dataset.i]?.id);
+  else if (act === "site-login") jp.openLogin(el.dataset.site);
+  else if (act === "goto") showPage(el.dataset.page);
+});
+
+function openExternal(url) {
+  if (url) jp.openUrl(url);
+}
+
+function openJobPilotJob(id) {
+  const base = (settings.jpUrl || "").replace(/\/$/, "");
+  if (base && id) jp.openUrl(`${base}/jobs/${id}`);
+}
+
+// ── Manual search (Find Jobs page) ─────────────────────────────
 document.getElementById("btn-search").addEventListener("click", async () => {
   const query    = document.getElementById("s-query").value.trim();
   const location = document.getElementById("s-location").value.trim();
@@ -66,8 +111,6 @@ document.getElementById("btn-search").addEventListener("click", async () => {
 
   searchResults = res.jobs || [];
   renderResults();
-
-  // Switch to results tab
   document.querySelector('.tab[data-tab="search-results"]').click();
 });
 
@@ -87,10 +130,8 @@ function renderResults() {
         <div class="job-row-sub">${esc(j.company)}${j.location ? ` · ${esc(j.location)}` : ""}</div>
       </div>
       <div class="job-row-actions">
-        <button class="btn btn-outline btn-sm" onclick="openJob(${i})">View</button>
-        <button class="btn btn-primary btn-sm" onclick="analyzeJob(${i})" ${!jpToken ? "disabled title='Connect to JobPilot first (Settings)'" : ""}>
-          Analyze fit
-        </button>
+        <button class="btn btn-outline btn-sm" data-act="view-manual" data-i="${i}">View</button>
+        <button class="btn btn-primary btn-sm" data-act="analyze-manual" data-i="${i}" ${!connected ? "disabled title='Connect to JobPilot first (Settings)'" : ""}>Analyze fit</button>
       </div>
     </div>
   `).join("");
@@ -101,146 +142,342 @@ function setSearchBusy(busy) {
   document.getElementById("search-spinner").style.display = busy ? "inline-block" : "none";
 }
 
-// ── Open job in browser ────────────────────────────────────────
-window.openJob = (i) => {
-  const job = searchResults[i];
-  if (job?.url) jp.openUrl(job.url);
-};
+// ── Analyze one job (shared by manual button and Let's Start) ──
+async function analyzeOne(job) {
+  const fetched = await jp.fetchJob(job.url);
+  if (fetched.error) throw new Error(`Could not open the job page: ${fetched.error}`);
+  const description = String(fetched.job?.description || "").trim().slice(0, 19500);
+  if (description.length < 100) throw new Error("Could not read the job description (the page may need a login).");
 
-// ── Analyze job → send to JobPilot web app ─────────────────────
-window.analyzeJob = async (i) => {
+  const body = {
+    title: String(job.title || fetched.job?.title || "").slice(0, 200),
+    company: String(job.company || fetched.job?.company || "").slice(0, 200),
+    url: job.url && job.url.length <= 500 ? job.url : "",
+    description,
+  };
+  const r = await jp.api({ path: "/api/jobs/analyze", method: "POST", body, ai: true });
+  if (!r.ok) {
+    const msg = r.data?.error || `Request failed (HTTP ${r.status})`;
+    const err = new Error(msg);
+    err.fatal = !!r.allKeysExhausted || r.status === 0 || r.status === 401 ||
+      (r.status === 400 && /profile|AI provider|API key/i.test(msg));
+    throw err;
+  }
+
+  const id = r.data.id;
+  const d = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "GET" });
+  const fit = d.ok ? d.data?.job?.fit : null;
+  return { id, score: fit?.score ?? null, verdict: fit?.verdict ?? null, keyNumber: r.keyNumber, keyCount: r.keyCount };
+}
+
+async function analyzeManual(i, btn) {
   const job = searchResults[i];
   if (!job) return;
-
-  const btn = document.querySelectorAll('.job-row-actions .btn-primary')[i];
-  if (btn) { btn.disabled = true; btn.textContent = "Fetching…"; }
-
-  // 1. Fetch full description from job URL via scraper window
-  let description = "";
-  let title = job.title;
-  let company = job.company;
-
-  if (job.url) {
-    const fetched = await jp.fetchJob(job.url);
-    if (fetched.job) {
-      description = fetched.job.description || "";
-      if (fetched.job.title) title = fetched.job.title;
-      if (fetched.job.company) company = fetched.job.company;
-    }
-  }
-
-  if (!description) {
-    if (btn) { btn.disabled = false; btn.textContent = "Analyze fit"; }
-    showAlert("search-alert", "warn", `Could not fetch job description for "${job.title}". The site may require login.`);
-    return;
-  }
-
-  // 2. Send to JobPilot API
-  const jpUrl = (settings.jpUrl || "").replace(/\/$/, "");
-  if (!jpUrl || !jpToken) {
-    showAlert("search-alert", "warn", "Connect to JobPilot first in Settings.");
-    if (btn) { btn.disabled = false; btn.textContent = "Analyze fit"; }
-    return;
-  }
-
-  if (btn) btn.textContent = "Analyzing…";
-
+  if (btn) { btn.disabled = true; btn.textContent = "Analyzing…"; }
+  clearAlert("search-alert");
   try {
-    const r = await fetch(`${jpUrl}/api/jobs/analyze`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Cookie": `jp_session=${jpToken}`,
-        ...(settings.aiProvider ? {
-          "x-ai-provider": settings.aiProvider,
-          "x-ai-key": settings.aiKey,
-          "x-ai-model": settings.aiModel,
-        } : {}),
-      },
-      body: JSON.stringify({ title, company, url: job.url, description }),
-    });
-
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-
-    // Open result in browser
-    jp.openUrl(`${jpUrl}/jobs/${data.id}`);
-
-    // Auto-apply check
-    await maybeAutoApply(job, data.id, { title, company, description });
-
+    const a = await analyzeOne(job);
+    openJobPilotJob(a.id);
+    await maybeAutoApply(job, a.id);
   } catch (err) {
     showAlert("search-alert", "error", `Analyze failed: ${err.message}`);
   }
-
   if (btn) { btn.disabled = false; btn.textContent = "Analyze fit"; }
-};
+}
 
-// ── Auto-apply logic ───────────────────────────────────────────
-async function maybeAutoApply(job, jobId, { title, company }) {
-  if (!rules.mode || rules.mode === "off") return;
+// ── Auto-apply (paid plans only) ───────────────────────────────
+async function maybeAutoApply(job, jobId) {
+  if (!plan.autoApply || !rules.mode || rules.mode === "off") return;
 
-  const jpUrl = (settings.jpUrl || "").replace(/\/$/, "");
+  const d = await jp.api({ path: `/api/jobs/${encodeURIComponent(jobId)}`, method: "GET" });
+  const score = d.data?.job?.fit?.score ?? 0;
+  if (score < Number(rules.score || 70)) return;
 
-  // Fetch score from API
-  const r = await fetch(`${jpUrl}/api/jobs/${jobId}`, {
-    headers: { "Cookie": `jp_session=${jpToken}` },
-  });
-  if (!r.ok) return;
-  const { job: saved } = await r.json();
-  const score = saved?.fit?.score ?? 0;
+  const excluded = String(rules.exclude || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (excluded.some((x) => String(job.company || "").toLowerCase().includes(x))) return;
 
-  const minScore = parseInt(rules.score || "70", 10);
-  if (score < minScore) return; // below threshold
+  const t = await jp.api({ path: `/api/jobs/${encodeURIComponent(jobId)}/tailor`, method: "POST", body: {}, ai: true });
+  if (!t.ok) return;
 
-  // Check exclusion list
-  const excluded = (rules.exclude || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  if (excluded.some((e) => company.toLowerCase().includes(e))) return;
-
-  // Fetch tailored documents
-  const tailorRes = await fetch(`${jpUrl}/api/jobs/${jobId}/tailor`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Cookie": `jp_session=${jpToken}`,
-      ...(settings.aiProvider ? {
-        "x-ai-provider": settings.aiProvider,
-        "x-ai-key": settings.aiKey,
-        "x-ai-model": settings.aiModel,
-      } : {}),
-    },
-  });
-  if (!tailorRes.ok) return;
-  const { tailor } = await tailorRes.json();
-
-  // Fill application form fields
   const fields = {
     "first name": settings.firstName || "",
     "last name":  settings.lastName  || "",
     "email":      settings.jpEmail   || "",
-    "cover letter": tailor?.coverLetter?.body || "",
+    "cover letter": t.data?.tailor?.coverLetter?.body || "",
     "phone":      settings.phone     || "",
   };
-
   const result = await jp.autoApply(job.url, fields);
-
   if (result.ok && rules.mode === "fill") {
-    showAlert("search-alert", "info", `✦ Auto-fill done for "${title}". Review the form and click Submit.`);
+    showAlert("search-alert", "info", `Auto-fill done for "${job.title}". Review the form and click Submit.`);
   }
 }
 
-// ── Login buttons ──────────────────────────────────────────────
-document.getElementById("btn-li-login").addEventListener("click", async () => {
-  const r = await jp.openLogin("linkedin");
-  if (r.ok) document.getElementById("li-status").textContent = "Session: browser opened — log in then close the window";
+// ── Home: checklist + "Let's Start" ────────────────────────────
+function csv(s) {
+  return String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+function loadHomeForm() {
+  document.getElementById("h-titles").value = rules.titles || "";
+  document.getElementById("h-locations").value = rules.locations || "";
+}
+
+async function refreshSites() {
+  sitesInfo = await jp.sitesGet();
+  renderSiteCards();
+}
+
+async function refreshHome() {
+  const q = await jp.quotaGet();
+  document.getElementById("plan-line").textContent =
+    `${plan.dailyFinds} job finds per day · auto-apply not included`;
+  const badge = document.getElementById("quota-badge");
+  badge.textContent = `${q.remaining} of ${q.limit} finds left today`;
+  badge.className = q.remaining > 0 ? "badge badge-blue" : "badge badge-red";
+
+  settings = await jp.getSettings();
+  const keyCount = (settings.aiKeys || []).length || (settings.aiKey ? 1 : 0);
+  const row = (ok, label, detail, action) => `
+    <div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #222">
+      <span class="badge ${ok ? "badge-green" : "badge-amber"}" style="min-width:56px;text-align:center">${ok ? "Ready" : "Needed"}</span>
+      <div style="flex:1"><div>${esc(label)}</div><div class="card-sub">${esc(detail)}</div></div>
+      ${action || ""}
+    </div>`;
+
+  let html = row(connected, "JobPilot account", connected ? "Connected" : "Not connected — add URL, email and password",
+    connected ? "" : `<button class="btn btn-outline btn-sm" data-act="goto" data-page="settings">Settings</button>`);
+  html += row(keyCount > 0, "AI API key", keyCount ? `${keyCount} key${keyCount > 1 ? "s" : ""} saved (auto-switches when one hits its limit)` : "Add at least one key",
+    keyCount ? "" : `<button class="btn btn-outline btn-sm" data-act="goto" data-page="settings">Add key</button>`);
+  for (const [id, s] of Object.entries(sitesInfo.sites)) {
+    const ok = !!sitesInfo.state[id]?.loggedIn;
+    html += row(ok, s.label, ok ? "Logged in" : "Not logged in — Let's Start will open the login window",
+      `<button class="btn btn-outline btn-sm" data-act="site-login" data-site="${esc(id)}">${ok ? "Reconnect" : "Log in"}</button>`);
+  }
+  document.getElementById("checklist").innerHTML = html;
+}
+
+function renderSiteCards() {
+  const el = document.getElementById("site-cards");
+  if (!el) return;
+  el.innerHTML = Object.entries(sitesInfo.sites).map(([id, s]) => {
+    const st = sitesInfo.state[id];
+    const text = st?.loggedIn ? `Logged in · ${new Date(st.at).toLocaleDateString()}` : "Not logged in";
+    return `
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div>
+            <div class="card-title">${esc(s.label)}</div>
+            <div class="card-sub">${esc(text)}</div>
+          </div>
+          <button class="btn btn-outline" data-act="site-login" data-site="${esc(id)}">${st?.loggedIn ? "Reconnect" : "Open &amp; Log in"}</button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+jp.onLoginClosed(async ({ site, loggedIn }) => {
+  await refreshSites();
+  refreshHome();
+  const w = loginWaiters[site];
+  if (w) { delete loginWaiters[site]; w({ loggedIn }); }
 });
 
-document.getElementById("btn-in-login").addEventListener("click", async () => {
-  const r = await jp.openLogin("indeed");
-  if (r.ok) document.getElementById("in-status").textContent = "Session: browser opened — log in then close the window";
+function openLoginAndWait(site) {
+  return new Promise((resolve) => {
+    loginWaiters[site] = resolve;
+    jp.openLogin(site).then((r) => {
+      if (r.error) { delete loginWaiters[site]; resolve({ loggedIn: false }); }
+    });
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const jitter = (a, b) => sleep(a + Math.random() * (b - a));
+const jobKey = (t, c) => `${String(t).toLowerCase().trim()}|${String(c).toLowerCase().trim()}`;
+
+function log(msg) {
+  const el = document.getElementById("run-log");
+  if (el.dataset.empty !== "0") { el.textContent = ""; el.dataset.empty = "0"; }
+  const line = document.createElement("div");
+  line.textContent = `${new Date().toLocaleTimeString()}  ${msg}`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+function setRunUi(active) {
+  run.active = active;
+  document.getElementById("btn-start").disabled = active;
+  document.getElementById("btn-stop").style.display = active ? "inline-flex" : "none";
+  document.getElementById("run-spinner").style.display = active ? "inline-block" : "none";
+}
+
+function failRun(msg) {
+  showAlert("home-alert", "error", msg);
+  log(`Stopped: ${msg}`);
+  run.stop = true;
+}
+
+function scoreClass(score, verdict) {
+  const v = ["strong", "good", "stretch", "weak"].includes(verdict) ? verdict
+    : score >= 80 ? "strong" : score >= 65 ? "good" : score >= 50 ? "stretch" : "weak";
+  return `score-${v}`;
+}
+
+function renderHomeResults() {
+  document.getElementById("home-count").textContent = homeResults.length ? `(${homeResults.length})` : "";
+  document.getElementById("home-results").innerHTML = homeResults.map((j, i) => `
+    <div class="job-row">
+      <div class="job-row-info">
+        <div class="job-row-title">${esc(j.title)}</div>
+        <div class="job-row-sub">${esc(j.company)}${j.location ? ` · ${esc(j.location)}` : ""} · ${esc(j.siteLabel)}</div>
+      </div>
+      ${j.score != null ? `<span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>` : ""}
+      <div class="job-row-actions">
+        <button class="btn btn-outline btn-sm" data-act="view-home" data-i="${i}">View job</button>
+        <button class="btn btn-primary btn-sm" data-act="open-jp" data-i="${i}">Open in JobPilot</button>
+      </div>
+    </div>`).join("");
+}
+
+document.getElementById("btn-stop").addEventListener("click", () => {
+  run.stop = true;
+  for (const [site, w] of Object.entries(loginWaiters)) { delete loginWaiters[site]; w({ loggedIn: false }); }
+  log("Stopping after the current step…");
 });
+
+document.getElementById("btn-start").addEventListener("click", startRun);
+
+async function startRun() {
+  if (run.active) return;
+  clearAlert("home-alert");
+
+  const titleText = document.getElementById("h-titles").value.trim();
+  const locText = document.getElementById("h-locations").value.trim();
+  const titles = csv(titleText);
+  const locations = csv(locText);
+  if (!titles.length) { showAlert("home-alert", "warn", "Enter at least one job title to search for."); return; }
+
+  rules = { ...rules, titles: titleText, locations: locText };
+  await saveSettings({ rules: normalizeRules(rules) });
+
+  run = { active: true, stop: false };
+  setRunUi(true);
+  document.getElementById("run-log").dataset.empty = "1";
+  log("Starting…");
+
+  try {
+    // 1. JobPilot account
+    const c = await jp.connect();
+    if (c.error) { setConnected(false); failRun(`${c.error} Open Settings to fix it.`); return; }
+    setConnected(true);
+
+    // 2. AI keys
+    settings = await jp.getSettings();
+    if (!(settings.aiKeys || []).length && !settings.aiKey) { failRun("Add at least one AI API key in Settings → AI keys."); return; }
+
+    // 3. Daily quota
+    let q = await jp.quotaGet();
+    if (q.remaining <= 0) { failRun(`Daily limit reached (${q.limit}/${q.limit} finds on the Free plan). It resets tomorrow.`); return; }
+
+    // 4. Log in to any job sites that are not connected yet
+    await refreshSites();
+    for (const [id, s] of Object.entries(sitesInfo.sites)) {
+      if (run.stop) break;
+      if (sitesInfo.state[id]?.loggedIn) continue;
+      log(`Log in to ${s.label} in the window that opened, then close it. Close it straight away to skip.`);
+      const r = await openLoginAndWait(id);
+      log(r.loggedIn ? `${s.label} connected.` : `${s.label} skipped.`);
+    }
+    if (run.stop) return;
+
+    await refreshSites();
+    const active = Object.keys(sitesInfo.sites).filter((id) => sitesInfo.state[id]?.loggedIn);
+    if (!active.length) { failRun("Connect at least one job site to start."); return; }
+
+    // 5. Jobs already saved in JobPilot (avoid duplicates)
+    const existing = await jp.api({ path: "/api/jobs", method: "GET" });
+    const seen = new Set((existing.ok ? existing.data.jobs || [] : []).map((j) => jobKey(j.title, j.company)));
+
+    // 6. Round-robin across sites so finds are spread out
+    const perSite = active.map((site) => {
+      const list = [];
+      for (const t of titles) for (const l of (locations.length ? locations : [""])) list.push({ site, title: t, loc: l });
+      return list;
+    });
+    const tasks = [];
+    for (let i = 0; perSite.some((l) => i < l.length); i++) for (const l of perSite) if (i < l.length) tasks.push(l[i]);
+
+    const warned = new Set();
+    const blockedSites = new Set();
+    for (const task of tasks) {
+      if (run.stop || q.remaining <= 0) break;
+      if (blockedSites.has(task.site)) continue;
+      const label = sitesInfo.sites[task.site].label;
+      // Glassdoor ignores the city in its URL and returns US-wide results, which would waste your daily finds.
+      if (task.site === "glassdoor" && task.loc && !/remote/i.test(task.loc)) {
+        if (!warned.has(task.loc)) { warned.add(task.loc); log(`Glassdoor can't filter by "${task.loc}" yet — skipping it for that location.`); }
+        continue;
+      }
+      log(`Searching ${label}: "${task.title}"${task.loc ? ` in ${task.loc}` : ""}`);
+      await jitter(3000, 6000);
+      const res = await jp.search({ site: task.site, query: task.title, location: task.loc, remote: false });
+      if (res.error) {
+        log(`${label}: ${res.error}`);
+        if (/verification|session not found/i.test(res.error)) blockedSites.add(task.site);
+        continue;
+      }
+
+      // Dedupe against saved jobs AND within this batch (sites repeat sponsored listings).
+      const batch = new Set();
+      const fresh = (res.jobs || []).filter((j) => {
+        const k = jobKey(j.title, j.company);
+        if (seen.has(k) || batch.has(k)) return false;
+        batch.add(k);
+        return true;
+      });
+      log(`${label}: ${(res.jobs || []).length} found, ${fresh.length} new`);
+
+      for (const job of fresh) {
+        if (run.stop || q.remaining <= 0) break;
+        seen.add(jobKey(job.title, job.company));
+        log(`Analyzing: ${job.title}${job.company ? ` — ${job.company}` : ""}`);
+        try {
+          const a = await analyzeOne(job);
+          q = await jp.quotaConsume();
+          homeResults.unshift({ ...job, id: a.id, score: a.score, verdict: a.verdict, siteLabel: label });
+          renderHomeResults();
+          refreshHome();
+          log(`Score ${a.score ?? "?"}/100${a.keyCount > 1 ? ` (key ${a.keyNumber}/${a.keyCount})` : ""}`);
+        } catch (err) {
+          log(`Skipped: ${err.message}`);
+          if (err.fatal) { failRun(err.message); break; }
+        }
+        await jitter(4000, 8000);
+      }
+    }
+
+    if (!run.stop) {
+      log(q.remaining <= 0 ? `Done. Daily limit reached (${q.limit}/${q.limit}).` : "Done.");
+      showAlert("home-alert", "ok", `Finished. ${homeResults.length} job(s) analyzed. Open any of them in JobPilot for the full fit report.`);
+    }
+  } catch (err) {
+    failRun(`Unexpected error: ${err.message}`);
+  } finally {
+    setRunUi(false);
+    refreshHome();
+  }
+}
+
+// ── Login buttons are rendered in renderSiteCards() ────────────
 
 // ── Settings ───────────────────────────────────────────────────
+// Only send the keys being changed; the main process validates and ignores anything else.
+async function saveSettings(partial) {
+  const ok = await jp.saveSettings(partial);
+  if (ok) Object.assign(settings, partial);
+  return ok;
+}
+
 function loadSettingsForm() {
   document.getElementById("set-url").value      = settings.jpUrl      || "";
   document.getElementById("set-email").value    = settings.jpEmail    || "";
@@ -248,66 +485,120 @@ function loadSettingsForm() {
 }
 
 document.getElementById("btn-save-settings").addEventListener("click", async () => {
-  settings.jpUrl      = document.getElementById("set-url").value.trim().replace(/\/$/, "");
-  settings.jpEmail    = document.getElementById("set-email").value.trim();
-  settings.jpPassword = document.getElementById("set-password").value;
+  const jpUrl      = document.getElementById("set-url").value.trim().replace(/\/$/, "");
+  const jpEmail    = document.getElementById("set-email").value.trim();
+  const jpPassword = document.getElementById("set-password").value;
 
-  await jp.saveSettings(settings);
-  const ok = await jpLogin();
+  if (!(await saveSettings({ jpUrl, jpEmail, jpPassword }))) {
+    showAlert("settings-alert", "error", "Could not save settings.");
+    return;
+  }
+  const ok = await connectJp();
   if (ok) showAlert("settings-alert", "ok", "Connected to JobPilot.");
   else    showAlert("settings-alert", "error", "Could not connect. Check URL and credentials.");
+  refreshHome();
 });
 
-async function jpLogin() {
-  if (!settings.jpUrl || !settings.jpEmail || !settings.jpPassword) return false;
-  try {
-    const r = await fetch(`${settings.jpUrl}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: settings.jpEmail, password: settings.jpPassword }),
-    });
-    if (!r.ok) { updateConnectionBadge(false); return false; }
-    const data = await r.json().catch(() => ({}));
-    jpToken = data.token ?? null;
-    updateConnectionBadge(true);
-    return true;
-  } catch { updateConnectionBadge(false); return false; }
+async function connectJp() {
+  const r = await jp.connect();
+  setConnected(!r.error);
+  return !r.error;
 }
 
-function updateConnectionBadge(connected) {
+function setConnected(v) {
+  connected = v;
+  updateConnectionBadge(v);
+  if (searchResults.length) renderResults();
+}
+
+function updateConnectionBadge(state) {
   const badge = document.getElementById("jp-url-badge");
-  if (connected === true)  { badge.className = "badge badge-green"; badge.textContent = "Connected"; }
-  else if (connected === false) { badge.className = "badge badge-red"; badge.textContent = "Not connected"; }
+  if (state === true)  { badge.className = "badge badge-green"; badge.textContent = "Connected"; }
+  else if (state === false) { badge.className = "badge badge-red"; badge.textContent = "Not connected"; }
   else { badge.className = "badge badge-amber"; badge.textContent = "Not connected"; }
 }
 
+// ── AI keys ────────────────────────────────────────────────────
+function loadAiForm() {
+  const provider = settings.aiProvider || "anthropic";
+  document.getElementById("set-ai-provider").value = provider;
+  document.getElementById("set-ai-model").value = settings.aiModel || DEFAULT_MODELS[provider];
+  const keys = (settings.aiKeys || []).length ? settings.aiKeys : settings.aiKey ? [settings.aiKey] : [];
+  document.getElementById("set-ai-keys").value = keys.join("\n");
+}
+
+document.getElementById("set-ai-provider").addEventListener("change", (e) => {
+  const model = document.getElementById("set-ai-model");
+  if (!model.value.trim() || Object.values(DEFAULT_MODELS).includes(model.value.trim())) {
+    model.value = DEFAULT_MODELS[e.target.value];
+  }
+});
+
+document.getElementById("btn-save-ai").addEventListener("click", async () => {
+  const aiProvider = document.getElementById("set-ai-provider").value;
+  const aiModel = document.getElementById("set-ai-model").value.trim();
+  const aiKeys = [...new Set(document.getElementById("set-ai-keys").value.split("\n").map((k) => k.trim()).filter(Boolean))];
+
+  if (!/^[\w.:/-]+$/.test(aiModel)) { showAlert("ai-alert", "error", "Enter a valid model name."); return; }
+  if (!aiKeys.length) { showAlert("ai-alert", "error", "Add at least one API key."); return; }
+  if (aiKeys.length > 20) { showAlert("ai-alert", "error", "You can save up to 20 keys."); return; }
+  if (aiKeys.some((k) => k.length < 8 || k.length > 400)) { showAlert("ai-alert", "error", "One of the keys looks invalid."); return; }
+
+  if (await saveSettings({ aiProvider, aiModel, aiKeys })) {
+    showAlert("ai-alert", "ok", `${aiKeys.length} key${aiKeys.length > 1 ? "s" : ""} saved. JobPilot switches to the next key automatically when one hits its limit.`);
+    refreshHome();
+  } else {
+    showAlert("ai-alert", "error", "Could not save the AI settings.");
+  }
+});
+
 // ── Rules ──────────────────────────────────────────────────────
+function normalizeRules(r) {
+  const score = parseInt(r.score, 10);
+  const maxday = parseInt(r.maxday, 10);
+  return {
+    score:     Number.isFinite(score) ? Math.min(100, Math.max(0, score)) : 70,
+    maxday:    Number.isFinite(maxday) ? Math.max(0, maxday) : 10,
+    titles:    String(r.titles || ""),
+    locations: String(r.locations || ""),
+    exclude:   String(r.exclude || ""),
+    mode:      plan.autoApply && ["off", "fill", "auto"].includes(r.mode) ? r.mode : "off",
+  };
+}
+
 function loadRulesForm() {
   document.getElementById("rule-score").value     = rules.score    || "70";
   document.getElementById("rule-titles").value    = rules.titles   || "";
   document.getElementById("rule-locations").value = rules.locations|| "";
   document.getElementById("rule-exclude").value   = rules.exclude  || "";
   document.getElementById("rule-maxday").value    = rules.maxday   || "10";
-  document.getElementById("rule-mode").value      = rules.mode     || "off";
+  const mode = document.getElementById("rule-mode");
+  mode.value = plan.autoApply ? (rules.mode || "off") : "off";
+  mode.disabled = !plan.autoApply;
+  document.getElementById("rule-plan-note").textContent = plan.autoApply ? "" : "Auto-apply is not available on the Free plan.";
 }
 
 document.getElementById("btn-save-rules").addEventListener("click", async () => {
-  rules = {
-    score:     document.getElementById("rule-score").value.trim(),
+  const next = normalizeRules({
+    score:     document.getElementById("rule-score").value,
     titles:    document.getElementById("rule-titles").value.trim(),
     locations: document.getElementById("rule-locations").value.trim(),
     exclude:   document.getElementById("rule-exclude").value.trim(),
-    maxday:    document.getElementById("rule-maxday").value.trim(),
+    maxday:    document.getElementById("rule-maxday").value,
     mode:      document.getElementById("rule-mode").value,
-  };
-  settings.rules = rules;
-  await jp.saveSettings(settings);
-  showAlert("rules-alert", "ok", "Rules saved.");
+  });
+  if (await saveSettings({ rules: next })) {
+    rules = next;
+    loadHomeForm();
+    showAlert("rules-alert", "ok", "Rules saved.");
+  } else {
+    showAlert("rules-alert", "error", "Could not save the rules.");
+  }
 });
 
 // ── Helpers ────────────────────────────────────────────────────
 function esc(str) {
-  return String(str || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return String(str ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
 
 function showAlert(id, type, msg) {

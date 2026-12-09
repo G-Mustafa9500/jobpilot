@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "@/components/AppShell";
 import { ScoreBadge } from "@/components/ScoreBadge";
-import { aiHeaders, api, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
+import { api, apiWithAi, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
 import type { JobSearchResult } from "@/app/api/jobs/search/route";
 
 type JobRow = { id: string; title: string; company: string; status: string; score: number; createdAt: string };
@@ -68,9 +68,8 @@ function Jobs() {
     setError("");
     setBusy(true);
     try {
-      const r = await api<{ id: string }>("/api/jobs/analyze", {
+      const r = await apiWithAi<{ id: string }>("/api/jobs/analyze", ai, {
         method: "POST",
-        headers: aiHeaders(ai),
         body: JSON.stringify({ title, company, url, description }),
       });
       router.push(`/jobs/${r.id}`);

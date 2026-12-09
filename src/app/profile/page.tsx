@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { aiHeaders, api, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
+import { api, apiWithAi, loadAiSettings, useHydrated } from "@/lib/ai/clientStore";
 import { MAX_CV_CHARS, type StructuredProfile } from "@/lib/profileSchema";
 
 const input = "mt-1 w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm dark:border-neutral-700";
@@ -35,9 +35,8 @@ function ProfileEditor() {
     setMsg(null);
     setBusy("parse");
     try {
-      const r = await api<{ structured: StructuredProfile }>("/api/profile/parse", {
+      const r = await apiWithAi<{ structured: StructuredProfile }>("/api/profile/parse", ai, {
         method: "POST",
-        headers: aiHeaders(ai),
         body: JSON.stringify({ cv: rawCv }),
       });
       setProfile(r.structured);

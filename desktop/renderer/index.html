@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self' https:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'" />
   <title>JobPilot Desktop</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -108,7 +108,10 @@
 <div class="body">
   <!-- Sidebar -->
   <nav class="sidebar">
-    <div class="nav-item active" data-page="search">
+    <div class="nav-item active" data-page="home">
+      <span class="icon">🚀</span> Home
+    </div>
+    <div class="nav-item" data-page="search">
       <span class="icon">🔍</span> Find Jobs
     </div>
     <div class="nav-item" data-page="login">
@@ -126,8 +129,50 @@
   <!-- Main -->
   <div class="main">
 
+    <!-- ── HOME ── -->
+    <div id="page-home" class="page active">
+      <div class="section-title">Home</div>
+
+      <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <div class="card-title">Free plan</div>
+          <div class="card-sub" id="plan-line">Loading…</div>
+        </div>
+        <span id="quota-badge" class="badge badge-blue">–</span>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Before you start</div>
+        <div id="checklist" style="margin-top:8px"></div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Job titles to search (comma-separated)</label>
+          <input id="h-titles" type="text" placeholder="e.g. React developer, Frontend developer" />
+        </div>
+        <div>
+          <label>Locations (comma-separated, optional)</label>
+          <input id="h-locations" type="text" placeholder="e.g. Karachi, Remote" />
+        </div>
+      </div>
+
+      <div style="margin-top:16px;display:flex;align-items:center;gap:10px">
+        <button class="btn btn-primary" id="btn-start" style="padding:12px 28px;font-size:15px">Let's Start</button>
+        <button class="btn btn-danger" id="btn-stop" style="display:none">Stop</button>
+        <span id="run-spinner" style="display:none" class="spin"></span>
+      </div>
+      <div id="home-alert" style="margin-top:12px"></div>
+
+      <div class="section-title" style="margin-top:20px">Live progress</div>
+      <div id="run-log" class="card" style="font-size:12px;color:#aaa;max-height:180px;overflow-y:auto;line-height:1.7">Nothing running yet.</div>
+
+      <div class="section-title" style="margin-top:20px">Jobs found <span id="home-count"></span></div>
+      <div id="home-results" class="job-list"></div>
+    </div>
+
     <!-- ── FIND JOBS ── -->
-    <div id="page-search" class="page active">
+    <div id="page-search" class="page">
       <div class="section-title">Find Jobs</div>
 
       <div class="tabs">
@@ -152,6 +197,8 @@
             <select id="s-site">
               <option value="linkedin">LinkedIn</option>
               <option value="indeed">Indeed</option>
+              <option value="glassdoor">Glassdoor</option>
+              <option value="bayt">Bayt</option>
               <option value="remotive">Remotive (remote, free)</option>
             </select>
           </div>
@@ -179,25 +226,7 @@
         Open each job site and log in with your own account. JobPilot stores the session so it can search and apply on your behalf.
       </p>
 
-      <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <div>
-            <div class="card-title">LinkedIn</div>
-            <div class="card-sub" id="li-status">Session: unknown</div>
-          </div>
-          <button class="btn btn-outline" id="btn-li-login">Open &amp; Log in</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <div>
-            <div class="card-title">Indeed</div>
-            <div class="card-sub" id="in-status">Session: unknown</div>
-          </div>
-          <button class="btn btn-outline" id="btn-in-login">Open &amp; Log in</button>
-        </div>
-      </div>
+      <div id="site-cards"></div>
 
       <div class="alert alert-info" style="margin-top:8px">
         A browser window will open. Log in normally, then close it. JobPilot stores the session cookie automatically.
@@ -233,6 +262,7 @@
         </div>
         <div>
           <label>Auto-apply mode</label>
+          <div id="rule-plan-note" style="font-size:11px;color:#fbbf24;margin-bottom:4px"></div>
           <select id="rule-mode">
             <option value="off">Off — analyze only, I apply manually</option>
             <option value="fill">Fill forms — I review and click Submit</option>
@@ -263,6 +293,28 @@
         </div>
         <button class="btn btn-primary" id="btn-save-settings" style="width:fit-content">Save &amp; Connect</button>
         <div id="settings-alert"></div>
+
+        <div class="nav-sep"></div>
+        <div class="section-title" style="margin-bottom:0">AI keys</div>
+        <div>
+          <label>Provider</label>
+          <select id="set-ai-provider">
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="openai">OpenAI</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="google">Google (Gemini)</option>
+          </select>
+        </div>
+        <div>
+          <label>Model</label>
+          <input id="set-ai-model" type="text" placeholder="e.g. claude-sonnet-5-5" />
+        </div>
+        <div>
+          <label>API keys — one per line. When one hits its limit, JobPilot switches to the next automatically.</label>
+          <textarea id="set-ai-keys" placeholder="sk-ant-...&#10;sk-ant-..." spellcheck="false" style="min-height:110px;font-family:monospace"></textarea>
+        </div>
+        <button class="btn btn-primary" id="btn-save-ai" style="width:fit-content">Save AI keys</button>
+        <div id="ai-alert"></div>
       </div>
     </div>
 

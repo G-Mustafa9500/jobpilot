@@ -6,9 +6,18 @@ contextBridge.exposeInMainWorld("jp", {
   saveSettings: (data)       => ipcRenderer.invoke("settings:set", data),
   // Shell
   openUrl: (url)             => ipcRenderer.invoke("shell:open", url),
+  // JobPilot web app (runs in the main process)
+  connect:    ()             => ipcRenderer.invoke("jp:connect"),
+  api:        (req)          => ipcRenderer.invoke("jp:api", req),
+  // Plan + daily quota
+  planGet:      ()           => ipcRenderer.invoke("plan:get"),
+  quotaGet:     ()           => ipcRenderer.invoke("quota:get"),
+  quotaConsume: ()           => ipcRenderer.invoke("quota:consume"),
   // Scraper
+  sitesGet:   ()             => ipcRenderer.invoke("sites:get"),
   openLogin:  (site)         => ipcRenderer.invoke("scraper:open-login", site),
   search:     (opts)         => ipcRenderer.invoke("scraper:search", opts),
   fetchJob:   (url)          => ipcRenderer.invoke("scraper:fetch-job", { url }),
   autoApply:  (url, fields)  => ipcRenderer.invoke("scraper:auto-apply", { url, fields }),
+  onLoginClosed: (cb)        => ipcRenderer.on("scraper:login-closed", (_, d) => cb(d)),
 });
