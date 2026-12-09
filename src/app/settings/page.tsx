@@ -28,13 +28,13 @@ function SettingsContent() {
         <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 space-y-3">
           <div className="flex flex-wrap gap-3">
             <a
-              href="https://github.com/MUSTAFAl/jobpilot/releases/latest/download/JobPilot-Setup.exe"
+              href="https://github.com/G-Mustafa9500/jobpilot/releases/latest/download/JobPilot-portable.zip"
               className="inline-flex items-center gap-2 rounded-md bg-white text-black px-4 py-2 text-sm font-medium hover:bg-zinc-200"
             >
               ⬇ Download for Windows (.exe)
             </a>
             <a
-              href="https://github.com/MUSTAFAl/jobpilot/releases/latest/download/JobPilot.dmg"
+              href="https://github.com/G-Mustafa9500/jobpilot/releases/latest/download/JobPilot-portable.zip"
               className="inline-flex items-center gap-2 rounded-md border border-zinc-600 px-4 py-2 text-sm font-medium hover:bg-zinc-800"
             >
               ⬇ Download for Mac (.dmg)
