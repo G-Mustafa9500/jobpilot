@@ -212,6 +212,32 @@ async function jpLoginMain() {
 }
 ipcMain.handle("jp:connect", () => jpLoginMain());
 
+// Create a JobPilot account from the desktop app, using the email/password saved in Settings.
+ipcMain.handle("jp:register", async () => {
+  const base = jpBase();
+  const email = store.get("jpEmail", "");
+  const password = store.get("jpPassword", "");
+  if (!base || !email || !password) return { error: "Enter your JobPilot URL, email and password first." };
+  try {
+    const r = await fetch(`${base}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data.token) {
+      const msg = r.status === 409 ? "An account with this email already exists. Use Save & Connect to sign in." : data.error;
+      return { error: msg || `Could not create the account (HTTP ${r.status}).` };
+    }
+    jpToken = data.token;
+    plan = OWNER_EMAILS.includes(String(data.user?.email || "").toLowerCase()) ? OWNER_PLAN : FREE_PLAN;
+    return { ok: true };
+  } catch {
+    return { error: "Could not reach the JobPilot server." };
+  }
+});
+
 const apiPathOk = (p) => typeof p === "string" && /^\/api\/[A-Za-z0-9/_\-.]*$/.test(p) && !p.includes("..") && !p.includes("//");
 
 async function rawApi(base, { path: p, method, body }, aiHeaders) {
@@ -222,7 +248,7 @@ async function rawApi(base, { path: p, method, body }, aiHeaders) {
       Cookie: `jp_session=${jpToken}`,
       ...aiHeaders,
     },
-    body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+    body: method === "POST" || method === "PUT" ? JSON.stringify(body ?? {}) : undefined,
     signal: AbortSignal.timeout(120_000),
   });
   const data = await r.json().catch(() => ({}));
@@ -232,7 +258,7 @@ async function rawApi(base, { path: p, method, body }, aiHeaders) {
 ipcMain.handle("jp:api", async (_, req) => {
   const base = jpBase();
   if (!base) return { status: 0, ok: false, data: { error: "Set a valid JobPilot URL in Settings." } };
-  if (!req || !apiPathOk(req.path) || (req.method !== "GET" && req.method !== "POST")) {
+  if (!req || !apiPathOk(req.path) || (req.method !== "GET" && req.method !== "POST" && req.method !== "PUT")) {
     return { status: 0, ok: false, data: { error: "Invalid request." } };
   }
   if (!jpToken) {

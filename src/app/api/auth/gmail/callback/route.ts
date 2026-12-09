@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   // Validate CSRF state
   const cookieState = req.cookies.get("jp_oauth_state")?.value;
   const paramState  = req.nextUrl.searchParams.get("state");
-  const errorUrl    = new URL("/settings?gmail=error", req.url);
+  const errorUrl    = new URL("/gmail/error", req.url);
 
   const clearStateCookie = (r: NextResponse) => {
     r.cookies.set("jp_oauth_state", "", {
@@ -64,5 +64,5 @@ export async function GET(req: NextRequest) {
     { upsert: true, new: true },
   );
 
-  return clearStateCookie(NextResponse.redirect(new URL("/settings?gmail=ok", req.url)));
+  return clearStateCookie(NextResponse.redirect(new URL("/gmail/connected", req.url)));
 }

@@ -49,6 +49,7 @@ document.querySelectorAll(".nav-item[data-page]").forEach((el) => {
     el.classList.add("active");
     document.getElementById(`page-${el.dataset.page}`).classList.add("active");
     if (el.dataset.page === "home") refreshHome();
+    if (el.dataset.page === "profile") loadProfile();
   });
 });
 
@@ -501,6 +502,24 @@ document.getElementById("btn-save-settings").addEventListener("click", async () 
   refreshHome();
 });
 
+document.getElementById("btn-register").addEventListener("click", async () => {
+  const jpUrl      = document.getElementById("set-url").value.trim().replace(/\/$/, "");
+  const jpEmail    = document.getElementById("set-email").value.trim();
+  const jpPassword = document.getElementById("set-password").value;
+  if (!(await saveSettings({ jpUrl, jpEmail, jpPassword }))) {
+    showAlert("settings-alert", "error", "Could not save settings.");
+    return;
+  }
+  const r = await jp.register();
+  setConnected(!r.error);
+  if (r.error) showAlert("settings-alert", "error", r.error);
+  else {
+    showAlert("settings-alert", "ok", "Account created and connected. Next: add your AI key below, then save your CV in My Profile.");
+    showPage("profile");
+  }
+  refreshHome();
+});
+
 async function connectJp() {
   const r = await jp.connect();
   setConnected(!r.error);
@@ -604,6 +623,46 @@ document.getElementById("btn-save-rules").addEventListener("click", async () => 
 function esc(str) {
   return String(str ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
+
+// ── Profile ────────────────────────────────────────────────────
+function renderProfilePreview(p) {
+  const el = document.getElementById("prof-preview");
+  if (!p) { el.innerHTML = ""; return; }
+  const exp = (p.experience || []).length, skills = (p.skills || []).length;
+  el.innerHTML = `<div class="card"><div class="card-title">${esc(p.fullName || "(no name found)")}</div>
+    <div class="card-sub">${esc(p.headline || "")}</div>
+    <div class="card-sub">${exp} experience entr${exp === 1 ? "y" : "ies"} · ${skills} skill${skills === 1 ? "" : "s"}</div></div>`;
+}
+
+async function loadProfile() {
+  const st = document.getElementById("prof-status");
+  const r = await jp.api({ path: "/api/profile", method: "GET" });
+  if (!r.ok) { st.textContent = r.data?.error || "Connect to JobPilot in Settings first."; return; }
+  const p = r.data.profile;
+  if (!p) { st.textContent = "No profile saved yet."; renderProfilePreview(null); return; }
+  st.textContent = "Profile saved. You can re-paste an updated CV and save again.";
+  document.getElementById("prof-cv").value = p.rawCv || "";
+  renderProfilePreview(p.structured);
+}
+
+document.getElementById("btn-save-profile").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-save-profile");
+  const cv = document.getElementById("prof-cv").value.trim();
+  if (cv.length < 50) { showAlert("prof-alert", "error", "Paste your full CV first (at least a few lines)."); return; }
+  btn.disabled = true;
+  showAlert("prof-alert", "info", "Reading your CV with your AI key… this can take a minute.");
+  try {
+    const parsed = await jp.api({ path: "/api/profile/parse", method: "POST", body: { cv }, ai: true });
+    if (!parsed.ok) { showAlert("prof-alert", "error", parsed.data?.error || "Could not read the CV."); return; }
+    const saved = await jp.api({ path: "/api/profile", method: "PUT", body: { rawCv: cv, structured: parsed.data.structured } });
+    if (!saved.ok) { showAlert("prof-alert", "error", saved.data?.error || "Could not save the profile."); return; }
+    showAlert("prof-alert", "ok", "Profile saved. You can now use Let's Start on Home.");
+    document.getElementById("prof-status").textContent = "Profile saved. You can re-paste an updated CV and save again.";
+    renderProfilePreview(parsed.data.structured);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function showAlert(id, type, msg) {
   const el = document.getElementById(id);

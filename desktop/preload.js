@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("jp", {
   // JobPilot web app (runs in the main process)
   connect:    ()             => ipcRenderer.invoke("jp:connect"),
   api:        (req)          => ipcRenderer.invoke("jp:api", req),
+  register:   ()             => ipcRenderer.invoke("jp:register"),
   // Plan + daily quota
   planGet:      ()           => ipcRenderer.invoke("plan:get"),
   quotaGet:     ()           => ipcRenderer.invoke("quota:get"),

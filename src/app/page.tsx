@@ -2,22 +2,23 @@
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
+import { SiteFooter, SiteNav } from "@/components/SiteChrome";
 
 const FEATURES = [
   {
     icon: "◎",
-    title: "Fit Score",
-    desc: "Paste any job posting. Get an honest 0–100 score, a list of strengths, gaps with advice on how to close them, and matched keywords.",
+    title: "Honest Fit Score",
+    desc: "Every job gets a 0–100 score against your own CV, with strengths, gaps and advice on how to close them.",
   },
   {
     icon: "✦",
-    title: "Tailored CV & Cover Letter",
-    desc: "Your profile, re-worded in the job's own language. No invented facts — only what you've actually done, presented at its best.",
+    title: "One-click search",
+    desc: "Press Let’s Start. JobPilot signs in through your own session and searches LinkedIn, Indeed, Glassdoor and Bayt for the roles you list.",
   },
   {
     icon: "⊞",
-    title: "Kanban Tracker",
-    desc: "Drag cards from Saved → Applied → Interview → Offer. Every application in one place, with its score badge always visible.",
+    title: "Your keys, auto-switching",
+    desc: "Add one AI key or ten. When one hits its limit, JobPilot moves to the next one by itself.",
   },
 ];
 
@@ -67,18 +68,7 @@ export default function Home() {
 
   return (
     <div ref={root} className="flex min-h-screen flex-col bg-white dark:bg-neutral-950">
-      {/* Nav */}
-      <nav className="jp-footer mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-4">
-        <span className="text-lg font-bold tracking-tight">JobPilot</span>
-        <div className="flex gap-3">
-          <Link href="/login" className="rounded-md px-4 py-1.5 text-sm font-medium text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white">
-            Sign in
-          </Link>
-          <Link href="/register" className="rounded-md bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-black dark:hover:bg-neutral-200">
-            Get started
-          </Link>
-        </div>
-      </nav>
+      <div className="jp-footer"><SiteNav /></div>
 
       {/* Hero */}
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center px-6 pb-24 pt-20 text-center">
@@ -93,19 +83,19 @@ export default function Home() {
         </h1>
 
         <p className="jp-sub mt-8 max-w-xl text-lg text-neutral-500 dark:text-neutral-400">
-          Bring your own AI key. JobPilot scores your fit, rewrites your CV, and writes your cover letter — using only facts from your own profile.
+          A desktop app that finds jobs on the big job sites and scores how well each one fits your CV, using your own AI key.
         </p>
 
         <div className="mt-10 flex flex-wrap justify-center gap-3">
-          <Link href="/register" className="jp-cta rounded-md bg-neutral-900 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-neutral-700 dark:bg-white dark:text-black dark:hover:bg-neutral-200">
-            Get started &mdash; it&apos;s free
+          <Link href="/download" className="jp-cta rounded-md bg-neutral-900 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-neutral-700 dark:bg-white dark:text-black dark:hover:bg-neutral-200">
+            Download for Windows
           </Link>
-          <Link href="/login" className="jp-cta rounded-md border border-neutral-300 px-6 py-3 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900">
-            Sign in
+          <Link href="/about" className="jp-cta rounded-md border border-neutral-300 px-6 py-3 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900">
+            How it works
           </Link>
         </div>
 
-        <p className="jp-cta mt-4 text-xs text-neutral-400">No subscription. No data stored on our servers. Your key, your model.</p>
+        <p className="jp-cta mt-4 text-xs text-neutral-400">Free plan: 10 job finds a day. Your AI keys never leave your computer.</p>
 
         {/* Feature cards */}
         <div className="mt-24 grid w-full gap-6 sm:grid-cols-3">
@@ -122,15 +112,12 @@ export default function Home() {
         <div className="jp-feature mt-10 w-full rounded-2xl border border-dashed border-neutral-300 bg-transparent p-6 text-left dark:border-neutral-700">
           <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">Bring Your Own Key (BYOK)</p>
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-            Connect Anthropic Claude, OpenAI, OpenRouter, or Google Gemini. Your API key lives only in your browser — JobPilot never stores or logs it. Switch providers any time.
+            Connect Anthropic Claude, OpenAI, OpenRouter, or Google Gemini. Your API keys stay on your computer — JobPilot never stores or logs them. Switch providers any time.
           </p>
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className="jp-footer border-t border-neutral-200 py-6 text-center text-xs text-neutral-400 dark:border-neutral-800">
-        JobPilot is open source. Built with Next.js, MongoDB, and your AI provider of choice.
-      </footer>
+      <div className="jp-footer"><SiteFooter /></div>
     </div>
   );
 }

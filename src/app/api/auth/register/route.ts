@@ -9,8 +9,8 @@ export async function POST(request: Request) {
     const { email, password } = registerSchema.parse(await request.json());
     await connectDB();
     const user = await User.create({ email, passwordHash: await hashPassword(password) });
-    await createSession(user.id);
-    return Response.json({ user: { id: user.id, email: user.email } }, { status: 201 });
+    const token = await createSession(user.id);
+    return Response.json({ user: { id: user.id, email: user.email }, token }, { status: 201 });
   } catch (err) {
     return handleError(err);
   }

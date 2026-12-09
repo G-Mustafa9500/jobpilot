@@ -114,6 +114,9 @@
     <div class="nav-item" data-page="search">
       <span class="icon">🔍</span> Find Jobs
     </div>
+    <div class="nav-item" data-page="profile">
+      <span class="icon">👤</span> My Profile
+    </div>
     <div class="nav-item" data-page="login">
       <span class="icon">🔑</span> Login Manager
     </div>
@@ -275,6 +278,17 @@
     </div>
 
     <!-- ── SETTINGS ── -->
+    <div id="page-profile" class="page">
+      <div class="section-title">My Profile</div>
+      <div class="card-sub" style="margin-bottom:10px">JobPilot scores every job against your CV, so save it once here. Paste your CV as plain text; your AI key reads it and builds your profile.</div>
+      <div id="prof-status" class="card-sub" style="margin-bottom:10px">Loading…</div>
+      <label>Your CV (plain text)</label>
+      <textarea id="prof-cv" spellcheck="false" placeholder="Paste your full CV here…" style="min-height:260px"></textarea>
+      <button class="btn btn-primary" id="btn-save-profile" style="width:fit-content;margin-top:10px">Read CV &amp; save profile</button>
+      <div id="prof-alert"></div>
+      <div id="prof-preview" style="margin-top:12px"></div>
+    </div>
+
     <div id="page-settings" class="page">
       <div class="section-title">Settings</div>
       <div class="settings-grid">
@@ -291,7 +305,11 @@
           <label>Your JobPilot password</label>
           <input id="set-password" type="password" placeholder="••••••••••" />
         </div>
-        <button class="btn btn-primary" id="btn-save-settings" style="width:fit-content">Save &amp; Connect</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" id="btn-save-settings" style="width:fit-content">Save &amp; Connect</button>
+          <button class="btn btn-outline" id="btn-register" style="width:fit-content">Create new account</button>
+        </div>
+        <span style="font-size:11px;color:#666;display:block">New here? Fill in the URL, an email and a password (8+ characters), then click Create new account.</span>
         <div id="settings-alert"></div>
 
         <div class="nav-sep"></div>
