@@ -130,6 +130,9 @@
     <div class="nav-item" data-page="sessions">
       <span class="icon">🗂️</span> Sessions
     </div>
+    <div class="nav-item" data-page="gmail">
+      <span class="icon">✉️</span> Gmail Tracking
+    </div>
     <div class="nav-item" data-page="search">
       <span class="icon">🔍</span> Find Jobs
     </div>
@@ -313,6 +316,29 @@
       </div>
       <div id="dash-alert"></div>
       <div id="dash-list" class="job-list"></div>
+    </div>
+
+    <div id="page-gmail" class="page">
+      <div class="section-title">Gmail Tracking</div>
+      <div class="card">
+        <div class="card-sub" style="line-height:1.6">
+          Connect Gmail and JobPilot looks for replies from the companies you applied to. When an email looks like an
+          interview invite, an offer or a rejection, the job's status is updated for you. Access is <b>read-only</b>:
+          JobPilot cannot send, delete or change any email. You can disconnect at any time.
+        </div>
+        <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span id="gmail-badge" class="badge badge-amber">Checking…</span>
+          <button class="btn btn-primary" id="btn-gmail-connect">Connect Gmail</button>
+          <button class="btn btn-danger btn-sm" id="btn-gmail-disconnect" style="display:none">Disconnect</button>
+        </div>
+        <div id="gmail-alert" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Check all jobs now</div>
+        <div class="card-sub" style="margin-bottom:8px">Looks at your inbox for every job that is still Saved, Applied or Interview (up to 40 at a time).</div>
+        <button class="btn btn-outline" id="btn-gmail-sync">Check Gmail for all jobs</button>
+        <div id="gmail-sync-log" class="card-sub" style="margin-top:10px;line-height:1.7"></div>
+      </div>
     </div>
 
     <div id="page-sessions" class="page">

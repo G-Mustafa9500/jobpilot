@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connection } from "next/server";
-import { requireUserId } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { GmailToken } from "@/models/GmailToken";
 import { encrypt } from "@/lib/gmailCrypto";
+import { getSessionUserId } from "@/lib/auth";
+import { verifyGmailState } from "@/lib/gmailState";
 
 export async function GET(req: NextRequest) {
   await connection();
-  const userId = await requireUserId();
-
   // Validate CSRF state
   const cookieState = req.cookies.get("jp_oauth_state")?.value;
   const paramState  = req.nextUrl.searchParams.get("state");
@@ -25,8 +24,15 @@ export async function GET(req: NextRequest) {
     return r;
   };
 
-  if (!cookieState || !paramState || cookieState !== paramState) {
-    return clearStateCookie(NextResponse.redirect(errorUrl));
+  // Desktop flow: the state is a signed, short-lived token that names the user (the browser has no
+  // JobPilot session). Browser flow: the state must match the cookie AND a session must exist.
+  let userId = await verifyGmailState(paramState);
+  if (!userId) {
+    if (!cookieState || !paramState || cookieState !== paramState) {
+      return clearStateCookie(NextResponse.redirect(errorUrl));
+    }
+    userId = await getSessionUserId();
+    if (!userId) return clearStateCookie(NextResponse.redirect(errorUrl));
   }
 
   const code = req.nextUrl.searchParams.get("code");

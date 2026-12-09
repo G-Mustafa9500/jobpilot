@@ -73,6 +73,7 @@ document.querySelectorAll(".nav-item[data-page]").forEach((el) => {
     if (el.dataset.page === "profile") loadProfile();
     if (el.dataset.page === "dashboard") loadDashboard();
     if (el.dataset.page === "sessions") loadSessions();
+    if (el.dataset.page === "gmail") loadGmail();
   });
 });
 
@@ -97,6 +98,7 @@ document.addEventListener("click", (e) => {
   else if (act === "details") showJobDetail(el.dataset.id);
   else if (act === "del-job") deleteJobWithConfirm(el.dataset.id);
   else if (act === "close-detail") closeDetail();
+  else if (act === "gmail-check") checkGmailForJob(el.dataset.id);
   else if (act === "session-toggle") document.getElementById(`sj-${el.dataset.sid}`)?.classList.toggle("open");
   else if (act === "session-del") deleteSession(el.dataset.sid, true);
   else if (act === "session-clear") deleteSession(el.dataset.sid, false);
@@ -694,6 +696,8 @@ function esc(str) {
 const VERDICT_FILTER = (s) => (s >= 80 ? "strong" : s >= 65 ? "good" : s >= 45 ? "stretch" : "weak");
 let dashJobs = [];
 let sessionsCache = [];
+const STATUSES = ["saved", "applied", "interview", "offer", "rejected"];
+const STATUS_BADGE = { saved: "badge-blue", applied: "badge-amber", interview: "badge-green", offer: "badge-green", rejected: "badge-red" };
 
 const fmtDate = (t) => new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -724,6 +728,13 @@ async function showJobDetail(id) {
     <h4>Gaps</h4>${list(f.gaps, (g) => `<li><b>${esc(g.requirement)}</b> <span class="badge ${g.severity === "critical" ? "badge-red" : "badge-amber"}">${esc(g.severity)}</span><br><span class="card-sub">${esc(g.advice)}</span></li>`)}
     <h4>Keywords matched</h4>${chips(f.keywordsMatched)}
     <h4>Keywords missing</h4>${chips(f.keywordsMissing)}
+    <h4>Application status</h4>
+    <select id="detail-status" data-id="${esc(j.id)}" style="width:auto">
+      ${STATUSES.map((s) => `<option value="${s}"${s === j.status ? " selected" : ""}>${s}</option>`).join("")}
+    </select>
+    <h4>Gmail</h4>
+    <button class="btn btn-outline btn-sm" data-act="gmail-check" data-id="${esc(j.id)}">Check Gmail for replies</button>
+    <div id="detail-gmail" style="margin-top:8px"></div>
     <div style="display:flex;gap:8px;margin-top:16px">
       ${j.url ? `<button class="btn btn-primary btn-sm" id="detail-open-url">View job posting</button>` : ""}
       <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete job</button>
@@ -788,6 +799,7 @@ function renderDashboard() {
         <div class="job-row-title">${esc(j.title)}</div>
         <div class="job-row-sub">${esc(j.company)} · ${esc(fmtDate(j.createdAt))}</div>
       </div>
+      <span class="badge ${STATUS_BADGE[j.status] || "badge-blue"}">${esc(j.status || "saved")}</span>
       <span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>
       <div class="job-row-actions">
         <button class="btn btn-primary btn-sm" data-act="details" data-id="${esc(j.id)}">Details</button>
@@ -862,6 +874,118 @@ async function deleteSession(sid, withJobs) {
   showAlert("sess-alert", "ok", withJobs ? "Session and its jobs deleted." : "Session record removed.");
   await loadSessions();
 }
+
+// ── Gmail tracking ─────────────────────────────────────────────
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "detail-status") return;
+  const id = e.target.dataset.id, status = e.target.value;
+  const r = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status } });
+  if (!r.ok) { alert(r.data?.error || "Could not change the status."); return; }
+  const row = dashJobs.find((j) => j.id === id);
+  if (row) row.status = status;
+  renderDashboard();
+});
+
+async function gmailStatus() {
+  const r = await jp.api({ path: "/api/auth/gmail/status", method: "GET" });
+  return r.ok ? r.data : { connected: false, error: r.data?.error || "Could not reach JobPilot." };
+}
+
+async function loadGmail() {
+  const s = await gmailStatus();
+  const badge = document.getElementById("gmail-badge");
+  badge.className = `badge ${s.connected ? "badge-green" : "badge-amber"}`;
+  badge.textContent = s.connected ? `Connected${s.email ? ` · ${s.email}` : ""}` : s.error ? "Unavailable" : "Not connected";
+  document.getElementById("btn-gmail-connect").style.display = s.connected ? "none" : "";
+  document.getElementById("btn-gmail-disconnect").style.display = s.connected ? "" : "none";
+  if (s.error) showAlert("gmail-alert", "error", s.error); else clearAlert("gmail-alert");
+  return s;
+}
+
+let gmailPolling = false;
+document.getElementById("btn-gmail-connect").addEventListener("click", async () => {
+  if (gmailPolling) return;
+  const r = await jp.api({ path: "/api/auth/gmail/start", method: "POST", body: {} });
+  if (!r.ok || !r.data?.url) { showAlert("gmail-alert", "error", r.data?.error || "Could not start the Gmail connection."); return; }
+  jp.openUrl(r.data.url);
+  showAlert("gmail-alert", "info", "Finish signing in to Google in your browser. This page updates by itself when it is done.");
+  gmailPolling = true;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 3 * 60_000) {
+    await new Promise((res) => setTimeout(res, 3000));
+    const s = await gmailStatus();
+    if (s.connected) { await loadGmail(); showAlert("gmail-alert", "ok", "Gmail connected."); gmailPolling = false; return; }
+  }
+  gmailPolling = false;
+  showAlert("gmail-alert", "warn", "Did not see the connection finish. If you completed it, click the Gmail Tracking tab again.");
+});
+
+document.getElementById("btn-gmail-disconnect").addEventListener("click", async () => {
+  if (!confirm("Disconnect Gmail? JobPilot will delete its access and stop tracking replies.")) return;
+  const r = await jp.api({ path: "/api/auth/gmail/status", method: "DELETE" });
+  if (!r.ok) { showAlert("gmail-alert", "error", r.data?.error || "Could not disconnect."); return; }
+  await loadGmail();
+  showAlert("gmail-alert", "ok", "Gmail disconnected.");
+});
+
+async function checkGmailForJob(id) {
+  const out = document.getElementById("detail-gmail");
+  out.innerHTML = `<div class="card-sub">Checking your inbox…</div>`;
+  const s = await gmailStatus();
+  if (!s.connected) {
+    out.innerHTML = `<div class="alert alert-warn">Gmail is not connected yet.</div>
+      <button class="btn btn-primary btn-sm" data-act="goto" data-page="gmail" style="margin-top:6px">Connect Gmail</button>`;
+    return;
+  }
+  const r = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}/gmail`, method: "GET" });
+  if (!r.ok) { out.innerHTML = `<div class="alert alert-error">${esc(r.data?.error || "Could not check Gmail.")}</div>`; return; }
+  const emails = r.data.emails || [];
+  // The server may have updated the status from what it found: show the current value.
+  const jr = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "GET" });
+  if (jr.ok) {
+    const sel = document.getElementById("detail-status");
+    if (sel) sel.value = jr.data.job.status;
+    const row = dashJobs.find((j) => j.id === id);
+    if (row) { row.status = jr.data.job.status; renderDashboard(); }
+  }
+  out.innerHTML = emails.length ? emails.map((m) => `
+    <div class="card" style="margin:0 0 8px">
+      <div style="display:flex;justify-content:space-between;gap:8px">
+        <div class="card-title" style="font-size:13px">${esc(m.subject || "(no subject)")}</div>
+        ${m.detectedStatus ? `<span class="badge ${STATUS_BADGE[m.detectedStatus]}">${esc(m.detectedStatus)}</span>` : ""}
+      </div>
+      <div class="card-sub">${esc(m.from)} · ${esc(m.date)}</div>
+      <div class="card-sub" style="margin-top:4px">${esc(m.snippet)}</div>
+    </div>`).join("") + `<div class="card-sub">Statuses are guessed from keywords in the subject and preview, so check them. You can change the status above.</div>`
+    : `<div class="card-sub">No emails found mentioning this company.</div>`;
+}
+
+document.getElementById("btn-gmail-sync").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-gmail-sync");
+  const log = document.getElementById("gmail-sync-log");
+  const s = await loadGmail();
+  if (!s.connected) { log.textContent = "Connect Gmail first."; return; }
+  const list = await jp.api({ path: "/api/jobs", method: "GET" });
+  if (!list.ok) { log.textContent = list.data?.error || "Could not load your jobs."; return; }
+  const targets = (list.data.jobs || []).filter((j) => ["saved", "applied", "interview"].includes(j.status)).slice(0, 40);
+  if (!targets.length) { log.textContent = "No jobs to check."; return; }
+  const before = new Map(targets.map((j) => [j.id, j.status]));
+  btn.disabled = true;
+  let done = 0, withMail = 0;
+  for (const j of targets) {
+    log.textContent = `Checking ${++done} of ${targets.length}…`;
+    const r = await jp.api({ path: `/api/jobs/${encodeURIComponent(j.id)}/gmail`, method: "GET" });
+    if (r.ok && (r.data.emails || []).length) withMail++;
+    await new Promise((res) => setTimeout(res, 700));
+  }
+  const after = await jp.api({ path: "/api/jobs", method: "GET" });
+  const changed = (after.ok ? after.data.jobs : []).filter((j) => before.has(j.id) && before.get(j.id) !== j.status);
+  if (after.ok) dashJobs = after.data.jobs;
+  log.innerHTML = `Checked ${targets.length} job${targets.length === 1 ? "" : "s"}; ${withMail} had related emails.<br>` +
+    (changed.length ? changed.map((j) => `${esc(j.title)} (${esc(j.company)}): ${esc(before.get(j.id))} → <b>${esc(j.status)}</b>`).join("<br>")
+                    : "No status changes.");
+  btn.disabled = false;
+});
 
 // ── Profile ────────────────────────────────────────────────────
 function renderProfilePreview(p) {
