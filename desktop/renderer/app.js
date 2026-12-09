@@ -99,6 +99,7 @@ document.addEventListener("click", (e) => {
   else if (act === "del-job") deleteJobWithConfirm(el.dataset.id);
   else if (act === "close-detail") closeDetail();
   else if (act === "gmail-check") checkGmailForJob(el.dataset.id);
+  else if (act === "mark-applied") markApplied(el.dataset.id, el);
   else if (act === "session-toggle") document.getElementById(`sj-${el.dataset.sid}`)?.classList.toggle("open");
   else if (act === "session-del") deleteSession(el.dataset.sid, true);
   else if (act === "session-clear") deleteSession(el.dataset.sid, false);
@@ -805,18 +806,23 @@ async function loadDashboard() {
   renderDashboard();
 }
 
+// Jobs that pass both dropdowns (match quality and application status).
+function dashShown() {
+  const f = document.getElementById("dash-filter").value;
+  const st = document.getElementById("dash-status").value;
+  return dashJobs.filter((j) => (f === "all" || VERDICT_FILTER(j.score) === f) && (st === "all" || (j.status || "saved") === st));
+}
+
 function renderDashboard() {
   const jobs = dashJobs;
   const avg = jobs.length ? Math.round(jobs.reduce((a, j) => a + (j.score || 0), 0) / jobs.length) : 0;
   const strong = jobs.filter((j) => j.score >= 80).length;
-  const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
-  const today = jobs.filter((j) => new Date(j.createdAt) >= startOfDay).length;
+  const applied = jobs.filter((j) => j.status && j.status !== "saved").length;
   const stat = (n, l) => `<div class="stat"><div class="stat-n">${esc(n)}</div><div class="stat-l">${esc(l)}</div></div>`;
   document.getElementById("dash-stats").innerHTML =
-    stat(jobs.length, "Jobs analyzed") + stat(avg, "Average score") + stat(strong, "Strong matches (80+)") + stat(today, "Added today");
+    stat(jobs.length, "Jobs analyzed") + stat(avg, "Average score") + stat(strong, "Strong matches (80+)") + stat(applied, "Applied so far");
 
-  const f = document.getElementById("dash-filter").value;
-  const shown = jobs.filter((j) => f === "all" || VERDICT_FILTER(j.score) === f);
+  const shown = dashShown();
   document.getElementById("dash-list").innerHTML = shown.length ? shown.map((j) => `
     <div class="job-row">
       <div class="job-row-info">
@@ -826,6 +832,7 @@ function renderDashboard() {
       <span class="badge ${STATUS_BADGE[j.status] || "badge-blue"}">${esc(j.status || "saved")}</span>
       <span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>
       <div class="job-row-actions">
+        ${(j.status || "saved") === "saved" ? `<button class="btn btn-outline btn-sm" data-act="mark-applied" data-id="${esc(j.id)}">Mark applied</button>` : ""}
         <button class="btn btn-primary btn-sm" data-act="details" data-id="${esc(j.id)}">Details</button>
         <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete</button>
       </div>
@@ -833,10 +840,10 @@ function renderDashboard() {
 }
 
 document.getElementById("dash-filter").addEventListener("change", renderDashboard);
+document.getElementById("dash-status").addEventListener("change", renderDashboard);
 document.getElementById("dash-refresh").addEventListener("click", loadDashboard);
 document.getElementById("dash-del-shown").addEventListener("click", async () => {
-  const f = document.getElementById("dash-filter").value;
-  const shown = dashJobs.filter((j) => f === "all" || VERDICT_FILTER(j.score) === f);
+  const shown = dashShown();
   if (!shown.length) return;
   if (!confirm(`Delete ${shown.length} job${shown.length > 1 ? "s" : ""} and their fit reports? This cannot be undone.`)) return;
   let ok = 0;
@@ -909,6 +916,15 @@ document.addEventListener("change", async (e) => {
   if (row) row.status = status;
   renderDashboard();
 });
+
+async function markApplied(id, btn) {
+  if (btn) btn.disabled = true;
+  const r = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status: "applied" } });
+  if (!r.ok) { if (btn) btn.disabled = false; alert(r.data?.error || "Could not update the status."); return; }
+  const row = dashJobs.find((j) => j.id === id);
+  if (row) row.status = "applied";
+  renderDashboard();
+}
 
 async function gmailStatus() {
   const r = await jp.api({ path: "/api/auth/gmail/status", method: "GET" });
