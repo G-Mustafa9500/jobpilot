@@ -267,10 +267,8 @@ async function jpLogin() {
       body: JSON.stringify({ email: settings.jpEmail, password: settings.jpPassword }),
     });
     if (!r.ok) { updateConnectionBadge(false); return false; }
-    // Extract session cookie value from Set-Cookie header
-    const cookie = r.headers.get("set-cookie") || "";
-    const match = cookie.match(/jp_session=([^;]+)/);
-    jpToken = match ? match[1] : null;
+    const data = await r.json().catch(() => ({}));
+    jpToken = data.token ?? null;
     updateConnectionBadge(true);
     return true;
   } catch { updateConnectionBadge(false); return false; }

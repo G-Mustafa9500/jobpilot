@@ -16,8 +16,8 @@ export async function POST(request: Request) {
     const user = await User.findOne({ email }).select("+passwordHash");
     const ok = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || !ok) return jsonError(401, "Invalid email or password");
-    await createSession(user.id);
-    return Response.json({ user: { id: user.id, email: user.email } });
+    const token = await createSession(user.id);
+    return Response.json({ user: { id: user.id, email: user.email }, token });
   } catch (err) {
     return handleError(err);
   }

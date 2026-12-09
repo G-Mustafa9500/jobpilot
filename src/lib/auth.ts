@@ -15,7 +15,7 @@ function secretKey(): Uint8Array {
 export const hashPassword = (plain: string) => bcrypt.hash(plain, 12);
 export const verifyPassword = (plain: string, hash: string) => bcrypt.compare(plain, hash);
 
-export async function createSession(userId: string): Promise<void> {
+export async function createSession(userId: string): Promise<string> {
   const token = await new SignJWT({})
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
@@ -30,6 +30,8 @@ export async function createSession(userId: string): Promise<void> {
     path: "/",
     maxAge: MAX_AGE_SECONDS,
   });
+
+  return token;
 }
 
 export async function getSessionUserId(): Promise<string | null> {
