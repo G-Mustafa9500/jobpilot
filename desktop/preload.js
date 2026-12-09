@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld("jp", {
   connect:    ()             => ipcRenderer.invoke("jp:connect"),
   api:        (req)          => ipcRenderer.invoke("jp:api", req),
   register:   ()             => ipcRenderer.invoke("jp:register"),
+  sessionsList:   ()    => ipcRenderer.invoke("sessions:list"),
+  sessionsUpsert: (s)   => ipcRenderer.invoke("sessions:upsert", s),
+  sessionsDelete: (id)  => ipcRenderer.invoke("sessions:delete", id),
   // Plan + daily quota
   planGet:      ()           => ipcRenderer.invoke("plan:get"),
   quotaGet:     ()           => ipcRenderer.invoke("quota:get"),

@@ -212,6 +212,40 @@ async function jpLoginMain() {
 }
 ipcMain.handle("jp:connect", () => jpLoginMain());
 
+// ── Sessions (one record per "Let's Start" run, kept on this computer only) ──
+const clip = (v, n) => String(v ?? "").slice(0, n);
+function cleanSession(s) {
+  if (!s || typeof s !== "object" || typeof s.id !== "string" || !/^[\w-]{1,40}$/.test(s.id)) return null;
+  const jobs = (Array.isArray(s.jobs) ? s.jobs : []).slice(0, 200).map((j) => ({
+    id: clip(j?.id, 40), title: clip(j?.title, 200), company: clip(j?.company, 200),
+    site: clip(j?.site, 40), url: /^https?:\/\//.test(String(j?.url)) ? clip(j.url, 500) : "",
+    score: Number.isFinite(+j?.score) ? Math.max(0, Math.min(100, +j.score)) : null,
+    verdict: clip(j?.verdict, 20),
+  })).filter((j) => /^[A-Za-z0-9]{1,40}$/.test(j.id));
+  return {
+    id: s.id,
+    startedAt: Number.isFinite(+s.startedAt) ? +s.startedAt : Date.now(),
+    endedAt: Number.isFinite(+s.endedAt) ? +s.endedAt : null,
+    status: ["running", "done", "stopped", "failed"].includes(s.status) ? s.status : "done",
+    titles: clip(s.titles, 300), locations: clip(s.locations, 300),
+    sites: (Array.isArray(s.sites) ? s.sites : []).slice(0, 10).map((x) => clip(x, 40)),
+    jobs,
+  };
+}
+ipcMain.handle("sessions:list", () => store.get("sessions", []));
+ipcMain.handle("sessions:upsert", (_, s) => {
+  const c = cleanSession(s);
+  if (!c) return { ok: false };
+  const all = store.get("sessions", []).filter((x) => x.id !== c.id);
+  all.unshift(c);
+  store.set("sessions", all.sort((a, b) => b.startedAt - a.startedAt).slice(0, 50));
+  return { ok: true };
+});
+ipcMain.handle("sessions:delete", (_, id) => {
+  store.set("sessions", store.get("sessions", []).filter((x) => x.id !== id));
+  return { ok: true };
+});
+
 // Create a JobPilot account from the desktop app, using the email/password saved in Settings.
 ipcMain.handle("jp:register", async () => {
   const base = jpBase();
@@ -258,7 +292,7 @@ async function rawApi(base, { path: p, method, body }, aiHeaders) {
 ipcMain.handle("jp:api", async (_, req) => {
   const base = jpBase();
   if (!base) return { status: 0, ok: false, data: { error: "Set a valid JobPilot URL in Settings." } };
-  if (!req || !apiPathOk(req.path) || (req.method !== "GET" && req.method !== "POST" && req.method !== "PUT")) {
+  if (!req || !apiPathOk(req.path) || (req.method !== "GET" && req.method !== "POST" && req.method !== "PUT" && req.method !== "DELETE")) {
     return { status: 0, ok: false, data: { error: "Invalid request." } };
   }
   if (!jpToken) {

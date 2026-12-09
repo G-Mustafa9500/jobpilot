@@ -50,6 +50,19 @@
     .btn-outline:hover:not(:disabled) { background: #1e1e1e; color: #fff; }
     .btn-danger { background: transparent; color: #f87171; border: 1px solid #f87171; }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0; }
+    .stat { background: #141414; border: 1px solid #222; border-radius: 8px; padding: 12px; }
+    .stat-n { font-size: 22px; font-weight: 700; }
+    .stat-l { font-size: 11px; color: #888; margin-top: 2px; }
+    .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: none; align-items: center; justify-content: center; z-index: 50; }
+    .overlay.show { display: flex; }
+    .modal { background: #111; border: 1px solid #333; border-radius: 10px; width: 92%; max-width: 680px; max-height: 86vh; overflow: auto; padding: 18px; }
+    .modal h3 { margin: 0 0 4px; font-size: 16px; }
+    .modal h4 { margin: 14px 0 6px; font-size: 12px; color: #aaa; text-transform: uppercase; letter-spacing: .04em; }
+    .modal li { font-size: 13px; margin: 0 0 6px 16px; line-height: 1.5; }
+    .chip { display: inline-block; font-size: 11px; padding: 2px 8px; margin: 0 4px 4px 0; border-radius: 10px; background: #1f1f1f; color: #ccc; }
+    .session-jobs { margin-top: 10px; display: none; }
+    .session-jobs.open { display: flex; flex-direction: column; gap: 8px; }
 
     /* Status badge */
     .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 500; }
@@ -111,6 +124,12 @@
     <div class="nav-item active" data-page="home">
       <span class="icon">🚀</span> Home
     </div>
+    <div class="nav-item" data-page="dashboard">
+      <span class="icon">📊</span> Dashboard
+    </div>
+    <div class="nav-item" data-page="sessions">
+      <span class="icon">🗂️</span> Sessions
+    </div>
     <div class="nav-item" data-page="search">
       <span class="icon">🔍</span> Find Jobs
     </div>
@@ -144,7 +163,7 @@
         <span id="quota-badge" class="badge badge-blue">–</span>
       </div>
 
-      <div class="card">
+      <div class="card" id="checklist-card">
         <div class="card-title">Before you start</div>
         <div id="checklist" style="margin-top:8px"></div>
       </div>
@@ -278,6 +297,31 @@
     </div>
 
     <!-- ── SETTINGS ── -->
+    <div id="page-dashboard" class="page">
+      <div class="section-title">Dashboard</div>
+      <div id="dash-stats" class="stats"></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+        <select id="dash-filter" style="width:auto">
+          <option value="all">All matches</option>
+          <option value="strong">Strong (80+)</option>
+          <option value="good">Good (65-79)</option>
+          <option value="stretch">Stretch (45-64)</option>
+          <option value="weak">Weak (under 45)</option>
+        </select>
+        <button class="btn btn-outline btn-sm" id="dash-refresh">Refresh</button>
+        <button class="btn btn-danger btn-sm" id="dash-del-shown">Delete all shown</button>
+      </div>
+      <div id="dash-alert"></div>
+      <div id="dash-list" class="job-list"></div>
+    </div>
+
+    <div id="page-sessions" class="page">
+      <div class="section-title">Sessions</div>
+      <div class="card-sub" style="margin-bottom:10px">Every Let's Start run is saved here with the jobs it found, so you can review or remove a whole run at once.</div>
+      <div id="sess-alert"></div>
+      <div id="sess-list" class="job-list"></div>
+    </div>
+
     <div id="page-profile" class="page">
       <div class="section-title">My Profile</div>
       <div class="card-sub" style="margin-bottom:10px">JobPilot scores every job against your CV, so save it once here. Paste your CV as plain text; your AI key reads it and builds your profile.</div>
@@ -339,6 +383,8 @@
 
   </div><!-- /main -->
 </div>
+
+<div id="detail-overlay" class="overlay"><div class="modal" id="detail-modal"></div></div>
 
 <script src="app.js"></script>
 </body>

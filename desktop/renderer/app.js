@@ -71,6 +71,8 @@ document.querySelectorAll(".nav-item[data-page]").forEach((el) => {
     document.getElementById(`page-${el.dataset.page}`).classList.add("active");
     if (el.dataset.page === "home") refreshHome();
     if (el.dataset.page === "profile") loadProfile();
+    if (el.dataset.page === "dashboard") loadDashboard();
+    if (el.dataset.page === "sessions") loadSessions();
   });
 });
 
@@ -92,7 +94,12 @@ document.addEventListener("click", (e) => {
   if (act === "view-manual") openExternal(searchResults[+el.dataset.i]?.url);
   else if (act === "analyze-manual") analyzeManual(+el.dataset.i, el);
   else if (act === "view-home") openExternal(homeResults[+el.dataset.i]?.url);
-  else if (act === "open-jp") openJobPilotJob(homeResults[+el.dataset.i]?.id);
+  else if (act === "details") showJobDetail(el.dataset.id);
+  else if (act === "del-job") deleteJobWithConfirm(el.dataset.id);
+  else if (act === "close-detail") closeDetail();
+  else if (act === "session-toggle") document.getElementById(`sj-${el.dataset.sid}`)?.classList.toggle("open");
+  else if (act === "session-del") deleteSession(el.dataset.sid, true);
+  else if (act === "session-clear") deleteSession(el.dataset.sid, false);
   else if (act === "site-login") jp.openLogin(el.dataset.site);
   else if (act === "goto") showPage(el.dataset.page);
 });
@@ -101,10 +108,6 @@ function openExternal(url) {
   if (url) jp.openUrl(url);
 }
 
-function openJobPilotJob(id) {
-  const base = (settings.jpUrl || "").replace(/\/$/, "");
-  if (base && id) jp.openUrl(`${base}/jobs/${id}`);
-}
 
 // ── Manual search (Find Jobs page) ─────────────────────────────
 document.getElementById("btn-search").addEventListener("click", async () => {
@@ -278,6 +281,9 @@ async function refreshHome() {
       `<button class="btn btn-outline btn-sm" data-act="site-login" data-site="${esc(id)}">${ok ? "Reconnect" : "Log in"}</button>`);
   }
   document.getElementById("checklist").innerHTML = html;
+  // Once the account, an AI key and at least one job site are ready there is nothing left to set up.
+  const anySite = Object.keys(sitesInfo.sites).some((id) => sitesInfo.state[id]?.loggedIn);
+  document.getElementById("checklist-card").style.display = connected && keyCount > 0 && anySite ? "none" : "";
 }
 
 function renderSiteCards() {
@@ -339,6 +345,7 @@ function failRun(msg) {
   showAlert("home-alert", "error", msg);
   log(`Stopped: ${msg}`);
   run.stop = true;
+  run.failed = true;
 }
 
 function scoreClass(score, verdict) {
@@ -358,7 +365,8 @@ function renderHomeResults() {
       ${j.score != null ? `<span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>` : ""}
       <div class="job-row-actions">
         <button class="btn btn-outline btn-sm" data-act="view-home" data-i="${i}">View job</button>
-        <button class="btn btn-primary btn-sm" data-act="open-jp" data-i="${i}">Open in JobPilot</button>
+        <button class="btn btn-primary btn-sm" data-act="details" data-id="${esc(j.id)}">Details</button>
+        <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete</button>
       </div>
     </div>`).join("");
 }
@@ -384,7 +392,10 @@ async function startRun() {
   rules = { ...rules, titles: titleText, locations: locText };
   await saveSettings({ rules: normalizeRules(rules) });
 
-  run = { active: true, stop: false };
+  run = { active: true, stop: false, failed: false };
+  homeResults = [];            // "Jobs found" shows this run only; older runs live in Sessions
+  renderHomeResults();
+  let session = null;
   setRunUi(true);
   document.getElementById("run-log").dataset.empty = "1";
   log("Starting…");
@@ -417,6 +428,11 @@ async function startRun() {
     await refreshSites();
     const active = Object.keys(sitesInfo.sites).filter((id) => sitesInfo.state[id]?.loggedIn);
     if (!active.length) { failRun("Connect at least one job site to start."); return; }
+
+    session = {
+      id: `s${Date.now().toString(36)}`, startedAt: Date.now(), endedAt: null, status: "running",
+      titles: titleText, locations: locText, sites: active.map((id) => sitesInfo.sites[id].label), jobs: [],
+    };
 
     // 5. Jobs already saved in JobPilot (avoid duplicates)
     const existing = await jp.api({ path: "/api/jobs", method: "GET" });
@@ -469,6 +485,8 @@ async function startRun() {
           const a = await analyzeOne(job);
           q = await jp.quotaConsume();
           homeResults.unshift({ ...job, id: a.id, score: a.score, verdict: a.verdict, siteLabel: label });
+          session.jobs.push({ id: a.id, title: job.title, company: job.company || "", site: label, url: job.url || "", score: a.score, verdict: a.verdict || "" });
+          await jp.sessionsUpsert(session);
           renderHomeResults();
           refreshHome();
           log(`Score ${a.score ?? "?"}/100${a.keyCount > 1 ? ` (key ${a.keyNumber}/${a.keyCount})` : ""}`);
@@ -482,11 +500,16 @@ async function startRun() {
 
     if (!run.stop) {
       log(q.remaining <= 0 ? `Done. Daily limit reached (${q.limit}/${q.limit}).` : "Done.");
-      showAlert("home-alert", "ok", `Finished. ${homeResults.length} job(s) analyzed. Open any of them in JobPilot for the full fit report.`);
+      showAlert("home-alert", "ok", `Finished. ${homeResults.length} job(s) analyzed. Open Details on any job for the full fit report, or see this run under Sessions.`);
     }
   } catch (err) {
     failRun(`Unexpected error: ${err.message}`);
   } finally {
+    if (session && session.jobs.length) {
+      session.status = run.failed ? "failed" : run.stop ? "stopped" : "done";
+      session.endedAt = Date.now();
+      await jp.sessionsUpsert(session);
+    }
     setRunUi(false);
     refreshHome();
   }
@@ -665,6 +688,179 @@ document.getElementById("btn-save-rules").addEventListener("click", async () => 
 // ── Helpers ────────────────────────────────────────────────────
 function esc(str) {
   return String(str ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+// ── Job details, delete, dashboard, sessions ───────────────────
+const VERDICT_FILTER = (s) => (s >= 80 ? "strong" : s >= 65 ? "good" : s >= 45 ? "stretch" : "weak");
+let dashJobs = [];
+let sessionsCache = [];
+
+const fmtDate = (t) => new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function closeDetail() { document.getElementById("detail-overlay").classList.remove("show"); }
+document.getElementById("detail-overlay").addEventListener("click", (e) => { if (e.target.id === "detail-overlay") closeDetail(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
+
+async function showJobDetail(id) {
+  const box = document.getElementById("detail-modal");
+  document.getElementById("detail-overlay").classList.add("show");
+  box.innerHTML = `<div class="card-sub">Loading…</div>`;
+  const r = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "GET" });
+  if (!r.ok) {
+    box.innerHTML = `<div class="alert alert-error">${esc(r.data?.error || "Could not load this job.")}</div>
+      <button class="btn btn-outline" data-act="close-detail" style="margin-top:10px">Close</button>`;
+    return;
+  }
+  const j = r.data.job, f = j.fit || {};
+  const list = (arr, fn) => (arr || []).length ? `<ul style="padding:0;margin:0">${arr.map(fn).join("")}</ul>` : `<div class="card-sub">None.</div>`;
+  const chips = (arr) => (arr || []).length ? arr.map((k) => `<span class="chip">${esc(k)}</span>`).join("") : `<span class="card-sub">None.</span>`;
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+      <div><h3>${esc(j.title)}</h3><div class="card-sub">${esc(j.company)} · saved ${esc(fmtDate(j.createdAt))}</div></div>
+      <span class="score ${scoreClass(f.score, f.verdict)}">${esc(f.score ?? "?")}/100</span>
+    </div>
+    <p style="font-size:13px;line-height:1.6;color:#ccc">${esc(f.summary || "")}</p>
+    <h4>Strengths</h4>${list(f.strengths, (s) => `<li><b>${esc(s.point)}</b><br><span class="card-sub">${esc(s.evidence)}</span></li>`)}
+    <h4>Gaps</h4>${list(f.gaps, (g) => `<li><b>${esc(g.requirement)}</b> <span class="badge ${g.severity === "critical" ? "badge-red" : "badge-amber"}">${esc(g.severity)}</span><br><span class="card-sub">${esc(g.advice)}</span></li>`)}
+    <h4>Keywords matched</h4>${chips(f.keywordsMatched)}
+    <h4>Keywords missing</h4>${chips(f.keywordsMissing)}
+    <div style="display:flex;gap:8px;margin-top:16px">
+      ${j.url ? `<button class="btn btn-primary btn-sm" id="detail-open-url">View job posting</button>` : ""}
+      <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete job</button>
+      <button class="btn btn-outline btn-sm" data-act="close-detail">Close</button>
+    </div>`;
+  document.getElementById("detail-open-url")?.addEventListener("click", () => openExternal(j.url));
+}
+
+async function forgetJobLocally(id) {
+  homeResults = homeResults.filter((j) => j.id !== id);
+  dashJobs = dashJobs.filter((j) => j.id !== id);
+  renderHomeResults();
+  for (const s of await jp.sessionsList()) {
+    if (s.jobs.some((j) => j.id === id)) await jp.sessionsUpsert({ ...s, jobs: s.jobs.filter((j) => j.id !== id) });
+  }
+}
+
+async function deleteJob(id) {
+  const r = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "DELETE" });
+  if (r.ok || r.status === 404) { await forgetJobLocally(id); return true; }
+  return false;
+}
+
+async function deleteJobWithConfirm(id) {
+  if (!confirm("Delete this job and its fit report? This cannot be undone.")) return;
+  if (await deleteJob(id)) {
+    closeDetail();
+    renderDashboard();
+    if (document.getElementById("page-sessions").classList.contains("active")) loadSessions();
+  } else {
+    alert("Could not delete the job. Check your connection and try again.");
+  }
+}
+
+async function loadDashboard() {
+  const r = await jp.api({ path: "/api/jobs", method: "GET" });
+  if (!r.ok) {
+    document.getElementById("dash-list").innerHTML = "";
+    showAlert("dash-alert", "error", r.data?.error || "Connect to JobPilot in Settings first.");
+    return;
+  }
+  clearAlert("dash-alert");
+  dashJobs = r.data.jobs || [];
+  renderDashboard();
+}
+
+function renderDashboard() {
+  const jobs = dashJobs;
+  const avg = jobs.length ? Math.round(jobs.reduce((a, j) => a + (j.score || 0), 0) / jobs.length) : 0;
+  const strong = jobs.filter((j) => j.score >= 80).length;
+  const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+  const today = jobs.filter((j) => new Date(j.createdAt) >= startOfDay).length;
+  const stat = (n, l) => `<div class="stat"><div class="stat-n">${esc(n)}</div><div class="stat-l">${esc(l)}</div></div>`;
+  document.getElementById("dash-stats").innerHTML =
+    stat(jobs.length, "Jobs analyzed") + stat(avg, "Average score") + stat(strong, "Strong matches (80+)") + stat(today, "Added today");
+
+  const f = document.getElementById("dash-filter").value;
+  const shown = jobs.filter((j) => f === "all" || VERDICT_FILTER(j.score) === f);
+  document.getElementById("dash-list").innerHTML = shown.length ? shown.map((j) => `
+    <div class="job-row">
+      <div class="job-row-info">
+        <div class="job-row-title">${esc(j.title)}</div>
+        <div class="job-row-sub">${esc(j.company)} · ${esc(fmtDate(j.createdAt))}</div>
+      </div>
+      <span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>
+      <div class="job-row-actions">
+        <button class="btn btn-primary btn-sm" data-act="details" data-id="${esc(j.id)}">Details</button>
+        <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete</button>
+      </div>
+    </div>`).join("") : `<div class="card-sub">${jobs.length ? "No jobs match this filter." : "No jobs yet. Press Let's Start on Home."}</div>`;
+}
+
+document.getElementById("dash-filter").addEventListener("change", renderDashboard);
+document.getElementById("dash-refresh").addEventListener("click", loadDashboard);
+document.getElementById("dash-del-shown").addEventListener("click", async () => {
+  const f = document.getElementById("dash-filter").value;
+  const shown = dashJobs.filter((j) => f === "all" || VERDICT_FILTER(j.score) === f);
+  if (!shown.length) return;
+  if (!confirm(`Delete ${shown.length} job${shown.length > 1 ? "s" : ""} and their fit reports? This cannot be undone.`)) return;
+  let ok = 0;
+  for (const j of shown) { if (await deleteJob(j.id)) ok++; }
+  renderDashboard();
+  showAlert("dash-alert", ok === shown.length ? "ok" : "warn", `Deleted ${ok} of ${shown.length}.`);
+});
+
+async function loadSessions() {
+  sessionsCache = await jp.sessionsList();
+  const el = document.getElementById("sess-list");
+  if (!sessionsCache.length) { el.innerHTML = `<div class="card-sub">No sessions yet. Press Let's Start on Home and the run will appear here.</div>`; return; }
+  const statusBadge = { running: "badge-blue", done: "badge-green", stopped: "badge-amber", failed: "badge-red" };
+  el.innerHTML = sessionsCache.map((s) => {
+    const scored = s.jobs.filter((j) => j.score != null);
+    const avg = scored.length ? Math.round(scored.reduce((a, j) => a + j.score, 0) / scored.length) : 0;
+    return `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">
+        <div>
+          <div class="card-title">${esc(fmtDate(s.startedAt))} · ${esc(s.titles || "(no titles)")}${s.locations ? ` in ${esc(s.locations)}` : ""}</div>
+          <div class="card-sub">${s.jobs.length} job${s.jobs.length === 1 ? "" : "s"} · average ${avg}/100 · ${esc((s.sites || []).join(", "))}</div>
+        </div>
+        <span class="badge ${statusBadge[s.status] || "badge-blue"}">${esc(s.status)}</span>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" data-act="session-toggle" data-sid="${esc(s.id)}">Show jobs</button>
+        <button class="btn btn-danger btn-sm" data-act="session-del" data-sid="${esc(s.id)}">Delete session &amp; its jobs</button>
+        <button class="btn btn-outline btn-sm" data-act="session-clear" data-sid="${esc(s.id)}">Remove record only</button>
+      </div>
+      <div class="session-jobs" id="sj-${esc(s.id)}">
+        ${s.jobs.map((j) => `
+          <div class="job-row">
+            <div class="job-row-info">
+              <div class="job-row-title">${esc(j.title)}</div>
+              <div class="job-row-sub">${esc(j.company)} · ${esc(j.site)}</div>
+            </div>
+            ${j.score != null ? `<span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>` : ""}
+            <div class="job-row-actions"><button class="btn btn-primary btn-sm" data-act="details" data-id="${esc(j.id)}">Details</button></div>
+          </div>`).join("") || `<div class="card-sub">No jobs left in this session.</div>`}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function deleteSession(sid, withJobs) {
+  const s = sessionsCache.find((x) => x.id === sid);
+  if (!s) return;
+  const msg = withJobs
+    ? `Delete this session and its ${s.jobs.length} job${s.jobs.length === 1 ? "" : "s"} (including their fit reports)? This cannot be undone.`
+    : "Remove this session record? The jobs stay in your Dashboard.";
+  if (!confirm(msg)) return;
+  if (withJobs) {
+    let ok = 0;
+    for (const j of s.jobs) if (await deleteJob(j.id)) ok++;
+    if (ok < s.jobs.length) { showAlert("sess-alert", "warn", `Deleted ${ok} of ${s.jobs.length} jobs. The session was kept so you can retry.`); await loadSessions(); return; }
+  }
+  await jp.sessionsDelete(sid);
+  showAlert("sess-alert", "ok", withJobs ? "Session and its jobs deleted." : "Session record removed.");
+  await loadSessions();
 }
 
 // ── Profile ────────────────────────────────────────────────────
