@@ -200,11 +200,19 @@ async function analyzeOne(job) {
 async function analyzeManual(i, btn) {
   const job = searchResults[i];
   if (!job) return;
-  if (btn) { btn.disabled = true; btn.textContent = "Analyzing…"; }
   clearAlert("search-alert");
+  // Manual analysis counts towards the same daily limit as Let's Start.
+  const q = await jp.quotaGet();
+  if (q.remaining <= 0) {
+    showAlert("search-alert", "warn", `Daily limit reached (${q.limit}/${q.limit} finds on the ${plan.name} plan). It resets tomorrow.`);
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = "Analyzing…"; }
   try {
     const a = await analyzeOne(job);
-    openJobPilotJob(a.id);
+    await jp.quotaConsume();
+    refreshHome();
+    showJobDetail(a.id);
     await maybeAutoApply(job, a.id);
   } catch (err) {
     showAlert("search-alert", "error", `Analyze failed: ${err.message}`);
@@ -705,6 +713,21 @@ function closeDetail() { document.getElementById("detail-overlay").classList.rem
 document.getElementById("detail-overlay").addEventListener("click", (e) => { if (e.target.id === "detail-overlay") closeDetail(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
 
+// Where the score comes from. Older jobs were scored before the breakdown existed and have none.
+const BREAKDOWN_PARTS = [["skills", "Required skills", 40], ["experience", "Experience & seniority", 25], ["domain", "Domain", 15], ["other", "Nice-to-haves & other", 20]];
+function breakdownHtml(b) {
+  if (!b) return "";
+  return `<h4>Score breakdown</h4>` + BREAKDOWN_PARTS.map(([k, label, max]) => {
+    const v = Math.max(0, Math.min(max, Number(b[k]) || 0));
+    const pct = Math.round((v / max) * 100);
+    const color = pct >= 70 ? "#4ade80" : pct >= 40 ? "#60a5fa" : "#f87171";
+    return `<div style="display:flex;align-items:center;gap:10px;margin:5px 0;font-size:12px">
+      <div style="width:170px;color:#aaa">${esc(label)}</div>
+      <div style="flex:1;height:8px;background:#222;border-radius:4px;overflow:hidden"><div style="width:${pct}%;height:100%;background:${color}"></div></div>
+      <div style="width:48px;text-align:right">${v}/${max}</div></div>`;
+  }).join("");
+}
+
 async function showJobDetail(id) {
   const box = document.getElementById("detail-modal");
   document.getElementById("detail-overlay").classList.add("show");
@@ -724,6 +747,7 @@ async function showJobDetail(id) {
       <span class="score ${scoreClass(f.score, f.verdict)}">${esc(f.score ?? "?")}/100</span>
     </div>
     <p style="font-size:13px;line-height:1.6;color:#ccc">${esc(f.summary || "")}</p>
+    ${breakdownHtml(f.breakdown)}
     <h4>Strengths</h4>${list(f.strengths, (s) => `<li><b>${esc(s.point)}</b><br><span class="card-sub">${esc(s.evidence)}</span></li>`)}
     <h4>Gaps</h4>${list(f.gaps, (g) => `<li><b>${esc(g.requirement)}</b> <span class="badge ${g.severity === "critical" ? "badge-red" : "badge-amber"}">${esc(g.severity)}</span><br><span class="card-sub">${esc(g.advice)}</span></li>`)}
     <h4>Keywords matched</h4>${chips(f.keywordsMatched)}

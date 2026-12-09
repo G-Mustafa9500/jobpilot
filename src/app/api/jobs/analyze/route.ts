@@ -3,7 +3,7 @@ import { callModel } from "@/lib/ai/call";
 import { readCredentials } from "@/lib/ai/credentials";
 import { extractJson } from "@/lib/ai/json";
 import { connectDB } from "@/lib/db";
-import { analyzeJobSchema, fitModelOutputSchema, verdictFor, type FitResult } from "@/lib/fitSchema";
+import { analyzeJobSchema, finalScore, fitModelOutputSchema, verdictFor, type FitResult } from "@/lib/fitSchema";
 import { HttpError, handleError } from "@/lib/http";
 import { cleanJobText } from "@/lib/jobText";
 import { structuredProfileSchema } from "@/lib/profileSchema";
@@ -35,6 +35,7 @@ export async function POST(request: Request) {
       system: EVALUATE_FIT_SYSTEM,
       user: buildEvaluateFitUser(profile.data, text),
       maxTokens: 3000,
+      temperature: 0.2, // consistent scores: the same job should not swing between runs
     });
 
     let parsed: unknown;
@@ -48,8 +49,12 @@ export async function POST(request: Request) {
       throw new HttpError(502, "The AI reply had an unexpected format. Please try again, or switch to a stronger model in Settings.");
     }
 
-    const { jobTitle, company, score: rawScore, ...rest } = out.data;
-    const score = Math.round(rawScore);
+    const { jobTitle, company, score: _modelScore, ...rest } = out.data;
+    void _modelScore;
+    const score = finalScore(out.data);
+    if (score === null) {
+      throw new HttpError(502, "The AI reply had no score. Please try again, or switch to a stronger model in Settings.");
+    }
     const fit: FitResult = { ...rest, score, verdict: verdictFor(score) };
 
     const job = await Job.create({
