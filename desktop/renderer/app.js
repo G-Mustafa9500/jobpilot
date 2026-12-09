@@ -229,10 +229,12 @@ async function refreshSites() {
 
 async function refreshHome() {
   const q = await jp.quotaGet();
-  document.getElementById("plan-line").textContent =
-    `${plan.dailyFinds} job finds per day · auto-apply not included`;
+  document.getElementById("plan-title").textContent = `${plan.name} plan`;
+  document.getElementById("plan-line").textContent = plan.unlimited
+    ? "Unlimited job finds · auto-apply included"
+    : `${plan.dailyFinds} job finds per day · auto-apply not included`;
   const badge = document.getElementById("quota-badge");
-  badge.textContent = `${q.remaining} of ${q.limit} finds left today`;
+  badge.textContent = q.unlimited ? `Unlimited · ${q.used} used today` : `${q.remaining} of ${q.limit} finds left today`;
   badge.className = q.remaining > 0 ? "badge badge-blue" : "badge badge-red";
 
   settings = await jp.getSettings();
@@ -377,7 +379,7 @@ async function startRun() {
 
     // 3. Daily quota
     let q = await jp.quotaGet();
-    if (q.remaining <= 0) { failRun(`Daily limit reached (${q.limit}/${q.limit} finds on the Free plan). It resets tomorrow.`); return; }
+    if (q.remaining <= 0) { failRun(`Daily limit reached (${q.limit}/${q.limit} finds on the ${plan.name} plan). It resets tomorrow.`); return; }
 
     // 4. Log in to any job sites that are not connected yet
     await refreshSites();
@@ -509,6 +511,8 @@ function setConnected(v) {
   connected = v;
   updateConnectionBadge(v);
   if (searchResults.length) renderResults();
+  // The plan depends on who just logged in, so re-read it after every connect attempt.
+  jp.planGet().then((p) => { plan = p; loadRulesForm(); refreshHome(); });
 }
 
 function updateConnectionBadge(state) {

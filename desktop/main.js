@@ -10,7 +10,9 @@ let loginSite = null;  // site whose login window is currently open
 let loginOpenedAt = 0;
 let jpToken = null;    // JobPilot session token, kept in the main process only
 
-const FREE_PLAN = { name: "Free", dailyFinds: 10, autoApply: false };
+const FREE_PLAN = { name: "Free", dailyFinds: 10, autoApply: false, unlimited: false };
+const OWNER_PLAN = { name: "Owner", dailyFinds: 0, autoApply: true, unlimited: true };
+const OWNER_EMAILS = ["g.mustafa9500@gmail.com"];
 
 const SITES = {
   linkedin:  { label: "LinkedIn",  loginUrl: "https://www.linkedin.com/login" },
@@ -154,14 +156,18 @@ ipcMain.handle("scraper:open-login", (_, site) => {
 });
 
 ipcMain.handle("sites:get", () => ({ sites: SITES, state: store.get("sites", {}) }));
-ipcMain.handle("plan:get", () => FREE_PLAN);
+// The plan is decided from the email the server returned after a successful login
+// (password verified server-side), never from the locally typed email alone.
+let plan = FREE_PLAN;
+ipcMain.handle("plan:get", () => plan);
 
 // ── Daily quota (free plan) ───────────────────────────────────
 const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
 function quotaState() {
   const q = store.get("quota", {});
   const used = q.date === today() ? q.used || 0 : 0;
-  return { used, limit: FREE_PLAN.dailyFinds, remaining: Math.max(0, FREE_PLAN.dailyFinds - used) };
+  if (plan.unlimited) return { used, limit: 0, remaining: Number.MAX_SAFE_INTEGER, unlimited: true };
+  return { used, limit: plan.dailyFinds, remaining: Math.max(0, plan.dailyFinds - used) };
 }
 ipcMain.handle("quota:get", () => quotaState());
 ipcMain.handle("quota:consume", () => {
@@ -193,11 +199,14 @@ async function jpLoginMain() {
       signal: AbortSignal.timeout(30_000),
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok || !data.token) { jpToken = null; return { error: data.error || `Login failed (HTTP ${r.status}).` }; }
+    if (!r.ok || !data.token) { jpToken = null; plan = FREE_PLAN; return { error: data.error || `Login failed (HTTP ${r.status}).` }; }
     jpToken = data.token;
+    const serverEmail = String(data.user?.email || "").toLowerCase();
+    plan = OWNER_EMAILS.includes(serverEmail) ? OWNER_PLAN : FREE_PLAN;
     return { ok: true };
   } catch {
     jpToken = null;
+    plan = FREE_PLAN;
     return { error: "Could not reach the JobPilot server." };
   }
 }
@@ -356,7 +365,7 @@ const ALLOWED_APPLY_FIELDS = new Set(["first name", "last name", "email", "phone
 // Auto-apply: fill form fields on job application page
 ipcMain.handle("scraper:auto-apply", async (_, { url, fields }) => {
   try {
-    if (!FREE_PLAN.autoApply) return { error: "Auto-apply is not available on the Free plan." };
+    if (!plan.autoApply) return { error: "Auto-apply is not available on the Free plan." };
     // Validate URL
     if (typeof url !== "string") return { error: "Invalid URL." };
     let parsedUrl;
