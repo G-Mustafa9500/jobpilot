@@ -563,6 +563,7 @@ async function autoApplyStep(session) {
     await jitter(20000, 40000);
   }
   renderDashboard();
+  renderReport();
   showAlert("home-alert", "ok", `Auto-apply done: ${sent} submitted, ${left.length} need you. Open Dashboard and press Apply on those.`);
 }
 
@@ -845,6 +846,44 @@ async function loadDashboard() {
   clearAlert("dash-alert");
   dashJobs = r.data.jobs || [];
   renderDashboard();
+  renderReport();
+}
+
+// ── Today's report ─────────────────────────────────────────────
+async function renderReport() {
+  const box = document.getElementById("dash-report");
+  const [sessions, log] = await Promise.all([jp.sessionsList(), jp.applyLogList()]);
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const since = start.getTime();
+  const runs = sessions.filter((s) => s.startedAt >= since);
+  const found = runs.flatMap((s) => s.jobs || []);
+  const min = Number(rules.score || 70);
+  const bySite = {};
+  for (const j of found) bySite[j.site || "Other"] = (bySite[j.site || "Other"] || 0) + 1;
+  const today = log.filter((e) => e.ts >= since);
+  const done = today.filter((e) => e.result === "submitted");
+  const left = today.filter((e) => e.result === "left");
+  const failed = today.filter((e) => e.result === "error");
+  const handled = new Set(today.map((e) => e.jobId));
+  const review = found.filter((j) => (j.score ?? 0) >= min - REVIEW_BAND && (j.score ?? 0) < min);
+  const skipped = found.filter((j) => (j.score ?? 0) < min - REVIEW_BAND);
+  const waiting = found.filter((j) => (j.score ?? 0) >= min && !handled.has(j.id));
+  const time = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const stat = (n, l) => `<div class="stat"><div class="stat-n">${esc(n)}</div><div class="stat-l">${esc(l)}</div></div>`;
+  const list = (arr, f) => arr.length ? `<ul style="margin:6px 0 0 18px;padding:0">${arr.map(f).join("")}</ul>` : `<div class="card-sub">Nothing.</div>`;
+  const row = (e) => `<li>${esc(e.title || "(job)")}${e.company ? ` — ${esc(e.company)}` : ""} <span class="card-sub">${esc(time(e.ts))}${e.host ? ` · ${esc(e.host)}` : ""}${e.note ? ` · ${esc(e.note)}` : ""}</span></li>`;
+  box.innerHTML = `
+    <div class="card-title">Today — ${esc(new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }))}</div>
+    <div class="stats" style="margin-top:8px">
+      ${stat(runs.length, "Runs")}${stat(found.length, "Jobs found")}${stat(done.length, "Applied")}
+      ${stat(left.length + waiting.length, "Need you")}${stat(review.length, "To review")}${stat(skipped.length, "Skipped (not a fit)")}
+    </div>
+    <div class="card-sub">Found by site: ${Object.keys(bySite).length ? Object.entries(bySite).map(([k, v]) => `${esc(k)} ${v}`).join(" · ") : "none yet"}</div>
+    <h4>Applied today</h4>${list(done, row)}
+    <h4>Tried but needs you</h4>${list(left, row)}
+    ${failed.length ? `<h4>Failed</h4>${list(failed, row)}` : ""}
+    <h4>Good match, not applied yet</h4>${list(waiting, (j) => `<li>${esc(j.title)} — ${esc(j.company)} <span class="card-sub">${esc(j.score)}/100 · ${esc(j.site || "")}</span></li>`)}
+    <h4>Close but not sure — review these</h4>${list(review, (j) => `<li>${esc(j.title)} — ${esc(j.company)} <span class="card-sub">${esc(j.score)}/100 · ${esc(j.site || "")}</span></li>`)}`;
 }
 
 // Jobs that pass both dropdowns (match quality and application status).
@@ -914,6 +953,17 @@ function applyModal(html) {
 }
 
 async function runApplyFor(id, opts) {
+  const rep = await runApplyForInner(id, opts);
+  const first = (rep.remaining || [])[0];
+  await jp.applyLogAdd({
+    jobId: id, title: rep.job?.title || "", company: rep.job?.company || "", host: rep.host || "", auto: opts.auto === true,
+    result: rep.error ? "error" : rep.submitted ? "submitted" : "left",
+    note: rep.error || (rep.submitted ? "" : first ? `${first.label} — ${first.why}` : rep.note || ""),
+  });
+  return rep;
+}
+
+async function runApplyForInner(id, opts) {
   // Shared by the Apply button (auto:false) and the automatic step after Let's Start (auto:true).
   const [jr, pr] = await Promise.all([
     jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "GET" }),
@@ -942,6 +992,7 @@ async function applyToJob(id) {
   if (rep.error) return fail(rep.error);
   const j = rep.job;
   renderDashboard();
+  renderReport();
 
   const li = (arr, f) => arr.length ? `<ul style="margin:6px 0 0 18px;padding:0">${arr.map(f).join("")}</ul>` : `<div class="card-sub">Nothing.</div>`;
   applyModal(`

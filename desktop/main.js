@@ -297,6 +297,17 @@ function applyCapState() {
 }
 ipcMain.handle("apply:cap", () => applyCapState());
 
+// Every apply attempt is written down so the Dashboard can show a real report for the day.
+ipcMain.handle("applylog:add", (_, e) => {
+  const t = (v, n) => String(v ?? "").trim().slice(0, n);
+  const result = ["submitted", "left", "error"].includes(e?.result) ? e.result : "error";
+  const log = store.get("applyLog", []);
+  log.push({ ts: Date.now(), jobId: t(e?.jobId, 40), title: t(e?.title, 200), company: t(e?.company, 200), host: t(e?.host, 100), result, note: t(e?.note, 300), auto: e?.auto === true });
+  store.set("applyLog", log.slice(-500));
+  return true;
+});
+ipcMain.handle("applylog:list", () => store.get("applyLog", []));
+
 // Keep the computer awake while a long run is working, so it keeps going when you walk away.
 let awakeId = null;
 ipcMain.handle("run:awake", (_, on) => {
@@ -376,7 +387,18 @@ ipcMain.handle("jp:register", async () => {
 
 const apiPathOk = (p) => typeof p === "string" && /^\/api\/[A-Za-z0-9/_\-.]*$/.test(p) && !p.includes("..") && !p.includes("//");
 
-async function rawApi(base, { path: p, method, body }, aiHeaders) {
+// A request that only reads or sets state can safely be repeated if the connection drops.
+const SAFE_RETRY = new Set(["GET", "PATCH", "PUT", "DELETE"]);
+async function rawApi(base, req, aiHeaders) {
+  try {
+    return await rawApiOnce(base, req, aiHeaders);
+  } catch (err) {
+    if (!SAFE_RETRY.has(req.method) || req.ai) throw err;
+    await new Promise((r) => setTimeout(r, 2000));
+    return rawApiOnce(base, req, aiHeaders);
+  }
+}
+async function rawApiOnce(base, { path: p, method, body }, aiHeaders) {
   const r = await fetch(base + p, {
     method,
     headers: {
@@ -439,8 +461,14 @@ async function apiCall(req) {
       allKeysExhausted: true,
       data: { error: tried ? "All your API keys are rate-limited or invalid. Add another key in Settings, or try again later." : "All API keys are cooling down after hitting their limit. Try again in a few minutes or add another key." },
     };
-  } catch {
-    return { status: 0, ok: false, data: { error: "Request to JobPilot failed or timed out." } };
+  } catch (err) {
+    const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
+    return {
+      status: 0, ok: false,
+      data: { error: timedOut
+        ? "JobPilot took too long to answer (over 2 minutes). Check your internet and try again."
+        : "Could not reach the JobPilot server. Check your internet connection and try again." },
+    };
   }
 }
 ipcMain.handle("jp:api", (_, req) => apiCall(req));
