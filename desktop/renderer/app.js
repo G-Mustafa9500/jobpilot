@@ -511,6 +511,8 @@ async function startRun() {
       }
     }
 
+    if (!run.stop && session && plan.autoApply && rules.mode === "auto") await autoApplyStep(session);
+
     if (!run.stop) {
       log(q.remaining <= 0 ? `Done. Daily limit reached (${q.limit}/${q.limit}).` : "Done.");
       showAlert("home-alert", "ok", `Finished. ${homeResults.length} job(s) analyzed. Open Details on any job for the full fit report, or see this run under Sessions.`);
@@ -526,6 +528,31 @@ async function startRun() {
     setRunUi(false);
     refreshHome();
   }
+}
+
+// Automatic step after a run: apply to this run's good jobs, one at a time, with pauses.
+// It only submits forms that are complete with no agreement or captcha; anything else is left for the user.
+async function autoApplyStep(session) {
+  const excluded = String(rules.exclude || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const minScore = Number(rules.score || 70), maxDay = Math.max(1, Number(rules.maxday || 10));
+  const todo = session.jobs
+    .filter((j) => j.url && (j.score ?? 0) >= minScore && !excluded.some((x) => j.company.toLowerCase().includes(x)))
+    .sort((a, b) => b.score - a.score);
+  if (!todo.length) { log("Auto-apply: no job reached your minimum score."); return; }
+  log(`Auto-apply: ${todo.length} job(s) at ${minScore}+ . Up to ${maxDay} submissions.`);
+  let sent = 0, left = [];
+  for (const j of todo) {
+    if (run.stop || sent >= maxDay) break;
+    log(`Applying: ${j.title}${j.company ? ` — ${j.company}` : ""}`);
+    const rep = await runApplyFor(j.id, { auto: true });
+    if (rep.error) { log(`Skipped: ${rep.error}`); left.push(j); if (/Daily limit|Free plan/i.test(rep.error)) break; continue; }
+    if (rep.submitted) { sent++; log("Submitted."); }
+    else { left.push(j); log(`Left for you: ${rep.note || "form not complete"}`); }
+    if (/Daily limit/i.test(rep.note || "")) break;
+    await jitter(20000, 40000);
+  }
+  renderDashboard();
+  showAlert("home-alert", "ok", `Auto-apply done: ${sent} submitted, ${left.length} need you. Open Dashboard and press Apply on those.`);
 }
 
 // ── Login buttons are rendered in renderSiteCards() ────────────
@@ -851,11 +878,10 @@ const AP_FIELDS = { sponsorship: "ap-sponsorship", workAuth: "ap-workauth", relo
 async function loadApplyDetails() {
   const a = await jp.applyProfileGet();
   for (const [k, id] of Object.entries(AP_FIELDS)) document.getElementById(id).value = a[k] || "";
-  document.getElementById("ap-auto").checked = a.autoSubmit === true;
 }
 
 document.getElementById("btn-save-apply").addEventListener("click", async () => {
-  const a = { autoSubmit: document.getElementById("ap-auto").checked };
+  const a = {};
   for (const [k, id] of Object.entries(AP_FIELDS)) a[k] = document.getElementById(id).value.trim();
   await jp.applyProfileSet(a);
   showAlert("apply-alert", "ok", "Apply Details saved.");
@@ -867,30 +893,34 @@ function applyModal(html) {
   document.getElementById("detail-modal").innerHTML = html;
 }
 
-async function applyToJob(id) {
-  if (!plan.autoApply) { alert("Applying from JobPilot is not available on the Free plan."); return; }
-  applyModal(`<div class="card-sub">Preparing your application… this opens the company's form in a separate window.</div>`);
+async function runApplyFor(id, opts) {
+  // Shared by the Apply button (auto:false) and the automatic step after Let's Start (auto:true).
   const [jr, pr] = await Promise.all([
     jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "GET" }),
     jp.api({ path: "/api/profile", method: "GET" }),
   ]);
-  const j = jr.data?.job;
-  const fail = (m) => applyModal(`<div class="alert alert-error">${esc(m)}</div><button class="btn btn-outline" data-act="close-detail" style="margin-top:10px">Close</button>`);
-  if (!jr.ok || !j) return fail(jr.data?.error || "Could not load the job.");
-  if (!j.url) return fail("This job has no link to apply on.");
-  const structured = pr.data?.profile?.structured;
-  if (!pr.ok || !structured) return fail("Save your profile first (My Profile).");
-
+  const j = jr.data?.job, structured = pr.data?.profile?.structured;
+  if (!jr.ok || !j) return { error: jr.data?.error || "Could not load the job." };
+  if (!j.url) return { error: "This job has no link to apply on." };
+  if (!pr.ok || !structured) return { error: "Save your profile first (My Profile)." };
   const t = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}/tailor`, method: "POST", body: {}, ai: true });
   const coverLetter = t.ok ? (t.data?.tailor?.coverLetter?.body || "") : "";
+  const rep = await jp.applyRun({ url: j.url, structured, coverLetter, auto: opts.auto === true });
+  if (!rep.error && rep.submitted) {
+    const ok = (await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status: "applied" } })).ok;
+    if (ok) { const row = dashJobs.find((x) => x.id === id); if (row) row.status = "applied"; }
+  }
+  return { ...rep, job: j };
+}
 
-  applyModal(`<div class="card-sub">Filling the form for <b>${esc(j.title)}</b> at ${esc(j.company)}…</div>`);
-  const rep = await jp.applyRun({ url: j.url, structured, coverLetter });
+async function applyToJob(id) {
+  if (!plan.autoApply) { alert("Applying from JobPilot is not available on the Free plan."); return; }
+  applyModal(`<div class="card-sub">Filling the application form… it opens in a separate window.</div>`);
+  const rep = await runApplyFor(id, { auto: false });
+  const fail = (m) => applyModal(`<div class="alert alert-error">${esc(m)}</div><button class="btn btn-outline" data-act="close-detail" style="margin-top:10px">Close</button>`);
   if (rep.error) return fail(rep.error);
-
-  let marked = false;
-  if (rep.submitted) marked = (await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status: "applied" } })).ok;
-  if (marked) { const row = dashJobs.find((x) => x.id === id); if (row) row.status = "applied"; renderDashboard(); }
+  const j = rep.job;
+  renderDashboard();
 
   const li = (arr, f) => arr.length ? `<ul style="margin:6px 0 0 18px;padding:0">${arr.map(f).join("")}</ul>` : `<div class="card-sub">Nothing.</div>`;
   applyModal(`

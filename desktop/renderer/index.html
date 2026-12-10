@@ -290,8 +290,8 @@
           <div id="rule-plan-note" style="font-size:11px;color:#fbbf24;margin-bottom:4px"></div>
           <select id="rule-mode">
             <option value="off">Off — analyze only, I apply manually</option>
-            <option value="fill">Fill forms — I review and click Submit</option>
-            <option value="auto">Fully automatic — submit without review</option>
+            <option value="fill">Review — Let's Start only finds jobs; I press Apply on each</option>
+            <option value="auto">Automatic — after Let's Start, apply to good jobs and submit when the form is complete</option>
           </select>
         </div>
         <button class="btn btn-primary" id="btn-save-rules" style="width:fit-content">Save rules</button>
@@ -387,16 +387,12 @@
       </div>
       <div class="card" id="apply-card" style="margin-top:16px">
         <div class="card-title">Application answers</div>
-        <div class="card-sub">Your name, email, phone, location and links are taken from the profile above. Only these extra answers are asked here. Agreements and captchas are always left to you.</div>
+        <div class="card-sub">Your name, email, phone, location and links are taken from the profile above. Only these extra answers are asked here. Agreements and captchas are always left to you. Automatic submitting is chosen under Rules.</div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px">
           <div><label>Need visa sponsorship?</label><select id="ap-sponsorship"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
           <div><label>Allowed to work there?</label><select id="ap-workauth"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
           <div><label>Open to relocation?</label><select id="ap-relocate"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
         </div>
-        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-weight:400">
-          <input id="ap-auto" type="checkbox" style="width:auto;margin-top:3px" />
-          <span>Submit automatically — only Greenhouse and Lever, only when nothing is left for me and no captcha shows. Max 10 a day. Off by default.</span>
-        </label>
         <button class="btn btn-primary" id="btn-save-apply" style="width:fit-content;margin-top:12px">Save answers</button>
         <div id="apply-alert"></div>
       </div>

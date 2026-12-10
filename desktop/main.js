@@ -251,10 +251,10 @@ const applyEngine = require("./apply");
 const APPLY_DAILY_SUBMIT_CAP = 10;
 // Identity (name, email, phone, links, city/country) is read from the saved Profile. Only the
 // answers a CV cannot hold live here, and they are edited on the Profile page.
-const APPLY_DEFAULTS = { sponsorship: "", workAuth: "", relocate: "", autoSubmit: false };
+const APPLY_DEFAULTS = { sponsorship: "", workAuth: "", relocate: "" };
 const yn = (v) => (v === "yes" || v === "no" ? v : "");
 function cleanApplyProfile(a) {
-  return { sponsorship: yn(a?.sponsorship), workAuth: yn(a?.workAuth), relocate: yn(a?.relocate), autoSubmit: a?.autoSubmit === true };
+  return { sponsorship: yn(a?.sponsorship), workAuth: yn(a?.workAuth), relocate: yn(a?.relocate) };
 }
 function personFromProfile(structured) {
   const c = structured.contact || {};
@@ -299,9 +299,9 @@ ipcMain.handle("apply:run", async (_, req) => {
     const win = ensureScraperWindow(true);
     const report = await applyEngine.runAssistedApply(
       { win, loadUrl },
-      { url: req.url, person, coverLetter, resumeFile, currentCompany, autoSubmit: person.autoSubmit && cap.remaining > 0 },
+      { url: req.url, person, coverLetter, resumeFile, currentCompany, autoSubmit: req.auto === true && cap.remaining > 0 },
     );
-    if (person.autoSubmit && cap.remaining <= 0 && !report.submitted) {
+    if (req.auto === true && cap.remaining <= 0 && !report.submitted) {
       report.note = `Daily limit of ${cap.limit} automatic submissions reached. ${report.note}`.trim();
     }
     if (report.submitted) store.set("applyCap", { date: today(), used: cap.used + 1 });

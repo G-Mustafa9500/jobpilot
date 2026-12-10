@@ -112,7 +112,7 @@ async function attachResume(win, file) {
  * Exported so it can be tested without a browser.
  */
 function canAutoSubmit({ host, userEnabled, remaining, captcha, hosts = SUBMIT_HOSTS, hasCoverIfNeeded = true }) {
-  if (!userEnabled) return { ok: false, why: "Auto-submit is off (Profile page, Application answers)." };
+  if (!userEnabled) return { ok: false, why: "Form filled. Review it and press Submit yourself." };
   if (!hosts.some((re) => re.test(host))) return { ok: false, why: "Only Greenhouse and Lever forms can be submitted automatically." };
   if (remaining.length) return { ok: false, why: `${remaining.length} required item${remaining.length === 1 ? "" : "s"} still need${remaining.length === 1 ? "s" : ""} you.` };
   if (captcha === "visible") return { ok: false, why: "The form shows a captcha, which only you can complete." };
