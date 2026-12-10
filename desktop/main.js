@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, session } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, session, powerSaveBlocker } = require("electron");
 const path = require("path");
 const Store = require("electron-store");
 
@@ -297,6 +297,14 @@ function applyCapState() {
 }
 ipcMain.handle("apply:cap", () => applyCapState());
 
+// Keep the computer awake while a long run is working, so it keeps going when you walk away.
+let awakeId = null;
+ipcMain.handle("run:awake", (_, on) => {
+  if (on && awakeId === null) awakeId = powerSaveBlocker.start("prevent-app-suspension");
+  if (!on && awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null; }
+  return true;
+});
+
 ipcMain.handle("apply:run", async (_, req) => {
   try {
     if (!plan.autoApply) return { error: "Applying from JobPilot is not available on the Free plan." };
@@ -322,7 +330,9 @@ ipcMain.handle("apply:run", async (_, req) => {
     const latest = Array.isArray(structured.experience) ? structured.experience[0] : null;
     const currentCompany = latest && /^$|present|current|now|ongoing/i.test(String(latest.end || "").trim()) ? String(latest.company || "").slice(0, 200) : "";
     const resumeFile = await applyEngine.buildResumePdf(tailoredProfile(structured, req.tailoredCv));
-    const win = ensureScraperWindow(true);
+    // Automatic runs work in the background; the window only comes forward for a captcha.
+    const win = ensureScraperWindow(req.auto !== true);
+    if (req.auto === true && !win.isDestroyed()) win.hide();
     const report = await applyEngine.runAssistedApply(
       { win, loadUrl, answerQuestions },
       { url: req.url, person, coverLetter, resumeFile, currentCompany, autoSubmit: req.auto === true && cap.remaining > 0, complete: full },
@@ -330,6 +340,7 @@ ipcMain.handle("apply:run", async (_, req) => {
     if (req.auto === true && cap.remaining <= 0 && !report.submitted) {
       report.note = `Daily limit of ${cap.limit} automatic submissions reached. ${report.note}`.trim();
     }
+    if (req.auto === true && !win.isDestroyed()) win.hide();
     if (report.submitted) store.set("applyCap", { date: today(), used: cap.used + 1 });
     return report;
   } catch (err) {

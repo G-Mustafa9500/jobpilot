@@ -410,6 +410,7 @@ async function startRun() {
   await saveSettings({ rules: normalizeRules(rules) });
 
   run = { active: true, stop: false, failed: false };
+  jp.awake(true);
   homeResults = [];            // "Jobs found" shows this run only; older runs live in Sessions
   renderHomeResults();
   let session = null;
@@ -454,15 +455,16 @@ async function startRun() {
     // 5. Jobs already saved in JobPilot (avoid duplicates)
     const existing = await jp.api({ path: "/api/jobs", method: "GET" });
     const seen = new Set((existing.ok ? existing.data.jobs || [] : []).map((j) => jobKey(j.title, j.company)));
+    const seenUrls = new Set((existing.ok ? existing.data.jobs || [] : []).map((j) => j.url).filter(Boolean));
 
-    // 6. Round-robin across sites so finds are spread out
+    // 6. Search order
     const perSite = active.map((site) => {
       const list = [];
       for (const t of titles) for (const l of (locations.length ? locations : [""])) list.push({ site, title: t, loc: l });
       return list;
     });
-    const tasks = [];
-    for (let i = 0; perSite.some((l) => i < l.length); i++) for (const l of perSite) if (i < l.length) tasks.push(l[i]);
+    // One platform at a time: every keyword on LinkedIn first, then every keyword on the next site.
+    const tasks = perSite.flat();
 
     const warned = new Set();
     const blockedSites = new Set();
@@ -488,7 +490,7 @@ async function startRun() {
       const batch = new Set();
       const fresh = (res.jobs || []).filter((j) => {
         const k = jobKey(j.title, j.company);
-        if (seen.has(k) || batch.has(k)) return false;
+        if (seen.has(k) || batch.has(k) || (j.url && seenUrls.has(j.url))) return false;
         batch.add(k);
         return true;
       });
@@ -530,9 +532,12 @@ async function startRun() {
       await jp.sessionsUpsert(session);
     }
     setRunUi(false);
+    jp.awake(false);
     refreshHome();
   }
 }
+
+const REVIEW_BAND = 20;   // scores within 20 below the minimum are "needs my review", lower ones are ignored
 
 // Automatic step after a run: apply to this run's good jobs, one at a time, with pauses.
 // It only submits forms that are complete with no agreement or captcha; anything else is left for the user.
@@ -542,6 +547,8 @@ async function autoApplyStep(session) {
   const todo = session.jobs
     .filter((j) => j.url && (j.score ?? 0) >= minScore && !excluded.some((x) => j.company.toLowerCase().includes(x)))
     .sort((a, b) => b.score - a.score);
+  const review = session.jobs.filter((j) => (j.score ?? 0) >= minScore - REVIEW_BAND && (j.score ?? 0) < minScore);
+  if (review.length) log(`${review.length} job(s) are close but not sure — left for your review (Dashboard → Needs my review).`);
   if (!todo.length) { log("Auto-apply: no job reached your minimum score."); return; }
   log(`Auto-apply: ${todo.length} job(s) at ${minScore}+ . Up to ${maxDay} submissions.`);
   let sent = 0, left = [];
@@ -844,7 +851,10 @@ async function loadDashboard() {
 function dashShown() {
   const f = document.getElementById("dash-filter").value;
   const st = document.getElementById("dash-status").value;
-  return dashJobs.filter((j) => (f === "all" || VERDICT_FILTER(j.score) === f) && (st === "all" || (j.status || "saved") === st));
+  const min = Number(rules.score || 70);
+  const inReview = (j) => (j.status || "saved") === "saved" && (j.score ?? 0) >= min - REVIEW_BAND && (j.score ?? 0) < min;
+  const statusOk = (j) => st === "all" || (st === "review" ? inReview(j) : (j.status || "saved") === st);
+  return dashJobs.filter((j) => (f === "all" || VERDICT_FILTER(j.score) === f) && statusOk(j));
 }
 
 function renderDashboard() {

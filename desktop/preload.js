@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("jp", {
   applyProfileGet: ()   => ipcRenderer.invoke("apply:profile:get"),
   applyProfileSet: (a)  => ipcRenderer.invoke("apply:profile:set", a),
   applyCap:        ()   => ipcRenderer.invoke("apply:cap"),
+  awake:           (on) => ipcRenderer.invoke("run:awake", !!on),
   applyRun:        (r)  => ipcRenderer.invoke("apply:run", r),
   sessionsList:   ()    => ipcRenderer.invoke("sessions:list"),
   sessionsUpsert: (s)   => ipcRenderer.invoke("sessions:upsert", s),
