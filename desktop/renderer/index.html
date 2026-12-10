@@ -362,9 +362,29 @@
       <div id="prof-status" class="card-sub" style="margin-bottom:10px">Loading…</div>
       <label>Your CV (plain text)</label>
       <textarea id="prof-cv" spellcheck="false" placeholder="Paste your full CV here…" style="min-height:260px"></textarea>
-      <button class="btn btn-primary" id="btn-save-profile" style="width:fit-content;margin-top:10px">Read CV &amp; save profile</button>
+      <button class="btn btn-primary" id="btn-save-profile" style="width:fit-content;margin-top:10px">Read CV &amp; fill the form below</button>
       <div id="prof-alert"></div>
-      <div id="prof-preview" style="margin-top:12px"></div>
+      <div class="card" id="prof-form" style="margin-top:14px">
+        <div class="card-title">Your details</div>
+        <div class="card-sub">Filled from your CV. Check every field, fix what is wrong, then press Save profile. Applications use exactly these details.</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+          <div><label>Full name</label><input id="pf-name" type="text" /></div>
+          <div><label>Headline</label><input id="pf-headline" type="text" /></div>
+          <div><label>Email</label><input id="pf-email" type="text" /></div>
+          <div><label>Phone (with country code)</label><input id="pf-phone" type="text" /></div>
+          <div><label>Location (City, Country)</label><input id="pf-location" type="text" /></div>
+          <div><label>LinkedIn URL</label><input id="pf-linkedin" type="text" placeholder="https://" /></div>
+          <div><label>GitHub URL</label><input id="pf-github" type="text" placeholder="https://" /></div>
+          <div><label>Website / portfolio</label><input id="pf-website" type="text" placeholder="https://" /></div>
+        </div>
+        <label style="margin-top:10px">Summary</label>
+        <textarea id="pf-summary" spellcheck="false" style="min-height:80px"></textarea>
+        <label style="margin-top:10px">Skills (comma separated)</label>
+        <textarea id="pf-skills" spellcheck="false" style="min-height:60px"></textarea>
+        <div id="prof-preview" class="card-sub" style="margin-top:10px"></div>
+        <button class="btn btn-primary" id="btn-save-details" style="width:fit-content;margin-top:12px">Save profile</button>
+        <div id="prof-save-alert"></div>
+      </div>
       <div class="card" id="apply-card" style="margin-top:16px">
         <div class="card-title">Application answers</div>
         <div class="card-sub">Your name, email, phone, location and links are taken from the profile above. Only these extra answers are asked here. Agreements and captchas are always left to you.</div>

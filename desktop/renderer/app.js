@@ -1092,13 +1092,30 @@ document.getElementById("btn-gmail-sync").addEventListener("click", async () => 
 });
 
 // ── Profile ────────────────────────────────────────────────────
-function renderProfilePreview(p) {
-  const el = document.getElementById("prof-preview");
-  if (!p) { el.innerHTML = ""; return; }
-  const exp = (p.experience || []).length, skills = (p.skills || []).length;
-  el.innerHTML = `<div class="card"><div class="card-title">${esc(p.fullName || "(no name found)")}</div>
-    <div class="card-sub">${esc(p.headline || "")}</div>
-    <div class="card-sub">${exp} experience entr${exp === 1 ? "y" : "ies"} · ${skills} skill${skills === 1 ? "" : "s"}</div></div>`;
+let profDraft = null;   // experience/education from the last parse; the form edits the rest
+
+function fillProfileForm(p) {
+  profDraft = p || null;
+  const c = p?.contact || {}, links = c.links || [];
+  const find = (re) => links.find((l) => re.test(l)) || "";
+  const set = (id, v) => { document.getElementById(id).value = v || ""; };
+  set("pf-name", p?.fullName); set("pf-headline", p?.headline);
+  set("pf-email", c.email); set("pf-phone", c.phone); set("pf-location", c.location);
+  set("pf-linkedin", find(/linkedin\.com/i)); set("pf-github", find(/github\.com/i));
+  set("pf-website", links.find((l) => !/linkedin\.com|github\.com/i.test(l)) || "");
+  set("pf-summary", p?.summary); set("pf-skills", (p?.skills || []).join(", "));
+  const exp = (p?.experience || []).length, edu = (p?.education || []).length;
+  document.getElementById("prof-preview").textContent = p ? `Also read from your CV: ${exp} job${exp === 1 ? "" : "s"}, ${edu} education entr${edu === 1 ? "y" : "ies"}.` : "";
+}
+
+function profileFromForm() {
+  const v = (id) => document.getElementById(id).value.trim();
+  return {
+    fullName: v("pf-name"), headline: v("pf-headline"), summary: v("pf-summary"),
+    contact: { email: v("pf-email"), phone: v("pf-phone"), location: v("pf-location"), links: [v("pf-linkedin"), v("pf-github"), v("pf-website")].filter(Boolean) },
+    experience: profDraft?.experience || [], education: profDraft?.education || [],
+    skills: v("pf-skills").split(",").map((s) => s.trim()).filter(Boolean),
+  };
 }
 
 async function loadProfile() {
@@ -1106,10 +1123,10 @@ async function loadProfile() {
   const r = await jp.api({ path: "/api/profile", method: "GET" });
   if (!r.ok) { st.textContent = r.data?.error || "Connect to JobPilot in Settings first."; return; }
   const p = r.data.profile;
-  if (!p) { st.textContent = "No profile saved yet."; renderProfilePreview(null); return; }
+  if (!p) { st.textContent = "No profile saved yet."; fillProfileForm(null); return; }
   st.textContent = "Profile saved. You can re-paste an updated CV and save again.";
   document.getElementById("prof-cv").value = p.rawCv || "";
-  renderProfilePreview(p.structured);
+  fillProfileForm(p.structured);
 }
 
 document.getElementById("btn-save-profile").addEventListener("click", async () => {
@@ -1121,11 +1138,24 @@ document.getElementById("btn-save-profile").addEventListener("click", async () =
   try {
     const parsed = await jp.api({ path: "/api/profile/parse", method: "POST", body: { cv }, ai: true });
     if (!parsed.ok) { showAlert("prof-alert", "error", parsed.data?.error || "Could not read the CV."); return; }
-    const saved = await jp.api({ path: "/api/profile", method: "PUT", body: { rawCv: cv, structured: parsed.data.structured } });
-    if (!saved.ok) { showAlert("prof-alert", "error", saved.data?.error || "Could not save the profile."); return; }
-    showAlert("prof-alert", "ok", "Profile saved. You can now use Let's Start on Home.");
-    document.getElementById("prof-status").textContent = "Profile saved. You can re-paste an updated CV and save again.";
-    renderProfilePreview(parsed.data.structured);
+    fillProfileForm(parsed.data.structured);
+    showAlert("prof-alert", "ok", "Form filled from your CV. Check it below, then press Save profile.");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("btn-save-details").addEventListener("click", async () => {
+  const cv = document.getElementById("prof-cv").value.trim();
+  const structured = profileFromForm();
+  if (!structured.fullName) { showAlert("prof-save-alert", "error", "Full name is required."); return; }
+  const btn = document.getElementById("btn-save-details");
+  btn.disabled = true;
+  try {
+    const saved = await jp.api({ path: "/api/profile", method: "PUT", body: { rawCv: cv, structured } });
+    if (!saved.ok) { showAlert("prof-save-alert", "error", saved.data?.error || "Could not save the profile."); return; }
+    showAlert("prof-save-alert", "ok", "Profile saved. Now use Let's Start on Home.");
+    document.getElementById("prof-status").textContent = "Profile saved. Paste a new CV any time to refresh it.";
   } finally {
     btn.disabled = false;
   }
