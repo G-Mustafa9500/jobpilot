@@ -249,18 +249,24 @@ ipcMain.handle("sessions:delete", (_, id) => {
 // ── Assisted apply ──────────────────────────────────────────────
 const applyEngine = require("./apply");
 const APPLY_DAILY_SUBMIT_CAP = 10;
-const APPLY_DEFAULTS = {
-  firstName: "", lastName: "", email: "", phone: "", city: "", country: "", linkedin: "", github: "", website: "",
-  sponsorship: "", workAuth: "", relocate: "", autoSubmit: false,
-};
+// Identity (name, email, phone, links, city/country) is read from the saved Profile. Only the
+// answers a CV cannot hold live here, and they are edited on the Profile page.
+const APPLY_DEFAULTS = { sponsorship: "", workAuth: "", relocate: "", autoSubmit: false };
 const yn = (v) => (v === "yes" || v === "no" ? v : "");
 function cleanApplyProfile(a) {
-  const t = (v, n) => String(v ?? "").trim().slice(0, n);
-  const url = (v) => { const s = t(v, 300); return /^https?:\/\//i.test(s) || s === "" ? s : ""; };
+  return { sponsorship: yn(a?.sponsorship), workAuth: yn(a?.workAuth), relocate: yn(a?.relocate), autoSubmit: a?.autoSubmit === true };
+}
+function personFromProfile(structured) {
+  const c = structured.contact || {};
+  const parts = String(structured.fullName || "").trim().split(/\s+/).filter(Boolean);
+  const loc = String(c.location || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const link = (re) => (c.links || []).find((l) => re.test(l)) || "";
+  const other = (c.links || []).find((l) => !/linkedin\.com|github\.com/i.test(l)) || "";
   return {
-    firstName: t(a?.firstName, 80), lastName: t(a?.lastName, 80), email: t(a?.email, 200), phone: t(a?.phone, 40),
-    city: t(a?.city, 120), country: t(a?.country, 80), linkedin: url(a?.linkedin), github: url(a?.github), website: url(a?.website),
-    sponsorship: yn(a?.sponsorship), workAuth: yn(a?.workAuth), relocate: yn(a?.relocate), autoSubmit: a?.autoSubmit === true,
+    firstName: parts[0] || "", lastName: parts.slice(1).join(" "),
+    email: String(c.email || "").trim(), phone: String(c.phone || "").trim(),
+    city: loc[0] || "", country: loc.length > 1 ? loc[loc.length - 1] : "",
+    linkedin: link(/linkedin\.com/i), github: link(/github\.com/i), website: other,
   };
 }
 ipcMain.handle("apply:profile:get", () => ({ ...APPLY_DEFAULTS, ...store.get("applyProfile", {}) }));
@@ -280,10 +286,10 @@ ipcMain.handle("apply:run", async (_, req) => {
     if (!structured || typeof structured !== "object" || JSON.stringify(structured).length > 80_000) return { error: "Save your profile first." };
     const coverLetter = typeof req.coverLetter === "string" ? req.coverLetter.slice(0, 10_000) : "";
 
-    const person = { ...APPLY_DEFAULTS, ...store.get("applyProfile", {}) };
-    if (!person.email) person.email = store.get("jpEmail", "");
-    if (!person.firstName || !person.lastName || !person.email || !person.phone) {
-      return { error: "Fill in your name, email and phone under Apply Details first." };
+    const extras = { ...APPLY_DEFAULTS, ...store.get("applyProfile", {}) };
+    const person = { ...personFromProfile(structured), ...extras };
+    if (!person.firstName || !person.email || !person.phone) {
+      return { error: "Your Profile needs a name, email and phone. Add them to your CV text and save the profile again." };
     }
     const cap = applyCapState();
     // "Current company" only when the newest job on the CV has no end date (i.e. it is still ongoing).

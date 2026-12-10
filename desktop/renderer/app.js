@@ -846,8 +846,7 @@ function renderDashboard() {
 document.getElementById("dash-filter").addEventListener("change", renderDashboard);
 
 // ── Assisted apply ─────────────────────────────────────────────
-const AP_FIELDS = { firstName: "ap-first", lastName: "ap-last", email: "ap-email", phone: "ap-phone", city: "ap-city", country: "ap-country",
-  linkedin: "ap-linkedin", github: "ap-github", website: "ap-website", sponsorship: "ap-sponsorship", workAuth: "ap-workauth", relocate: "ap-relocate" };
+const AP_FIELDS = { sponsorship: "ap-sponsorship", workAuth: "ap-workauth", relocate: "ap-relocate" };
 
 async function loadApplyDetails() {
   const a = await jp.applyProfileGet();

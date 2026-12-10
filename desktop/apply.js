@@ -112,7 +112,7 @@ async function attachResume(win, file) {
  * Exported so it can be tested without a browser.
  */
 function canAutoSubmit({ host, userEnabled, remaining, captcha, hosts = SUBMIT_HOSTS, hasCoverIfNeeded = true }) {
-  if (!userEnabled) return { ok: false, why: "Auto-submit is off in Apply Details." };
+  if (!userEnabled) return { ok: false, why: "Auto-submit is off (Profile page, Application answers)." };
   if (!hosts.some((re) => re.test(host))) return { ok: false, why: "Only Greenhouse and Lever forms can be submitted automatically." };
   if (remaining.length) return { ok: false, why: `${remaining.length} required item${remaining.length === 1 ? "" : "s"} still need${remaining.length === 1 ? "s" : ""} you.` };
   if (captcha === "visible") return { ok: false, why: "The form shows a captcha, which only you can complete." };
@@ -139,12 +139,25 @@ async function runAssistedApply(deps, opts) {
   await loadUrl(win, url);
   await sleep(1500);
 
-  let found = await waitForForm(win, 12_000);
+  let found = await waitForForm(win, 8_000);
   if (!found) {
-    // A job-board page may link to the company's own application form. Follow it once.
+    // A job-board page: follow its own Apply link, else click its Apply button and catch the new window.
     let link = "";
-    try { link = await run(win, "window.__jp ? window.__jp.atsLink() : ''"); } catch { /* ignore */ }
-    if (link) {
+    try { link = await run(win, "window.__jp ? window.__jp.applyHref() : ''"); } catch { /* ignore */ }
+    if (!link) {
+      let caught = "";
+      win.webContents.setWindowOpenHandler(({ url: u }) => { caught = u; return { action: "deny" }; });
+      try {
+        if (await run(win, "window.__jp.clickApply()")) {
+          for (let i = 0; i < 8 && !caught; i++) await sleep(500);
+          link = caught;
+        }
+      } catch { /* ignore */ } finally {
+        win.webContents.setWindowOpenHandler(() => ({ action: "allow" }));
+      }
+      if (!link) found = await waitForForm(win, 5_000);   // the click may have opened a form on the same page
+    }
+    if (link && /^https?:/i.test(link)) {
       await loadUrl(win, link);
       await sleep(1500);
       found = await waitForForm(win, 12_000);
@@ -153,7 +166,11 @@ async function runAssistedApply(deps, opts) {
   const finalUrl = win.webContents.getURL();
   try { report.host = new URL(finalUrl).hostname; } catch { report.host = parsed.hostname; }
   if (!found) {
-    report.note = "No application form found on this page. The job page is open: click Apply there yourself.";
+    let easy = false;
+    try { easy = await run(win, "window.__jp ? window.__jp.isEasyApply() : false"); } catch { /* ignore */ }
+    report.note = easy
+      ? "This job uses LinkedIn Easy Apply, which JobPilot does not fill. The job page is open: apply there yourself."
+      : "Could not reach a fillable application form. The page is open: apply there yourself.";
     return report;
   }
 

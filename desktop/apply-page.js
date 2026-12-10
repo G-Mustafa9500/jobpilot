@@ -353,16 +353,38 @@
     return candidates().length >= 3;
   }
 
-  function atsLink() {
-    var a = document.querySelectorAll("a[href]");
-    for (var i = 0; i < a.length; i++) {
+  // The job page's own "Apply" link to the company site (decodes LinkedIn's /safety/go redirect).
+  function applyHref() {
+    var links = document.querySelectorAll("a[href]");
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i], label = txt(a.innerText || a.getAttribute("aria-label") || "");
+      if (!/^apply( now| on (the )?company (site|website))?$/i.test(label) && !/greenhouse\.io|lever\.co/i.test(a.href)) continue;
+      if (/easy apply/i.test(label)) continue;
       try {
-        var u = new URL(a[i].href, location.href);
-        if (/(^|\.)(greenhouse\.io|lever\.co)$/i.test(u.hostname) && /\/(jobs|apply)\b|\/[0-9a-f-]{20,}/.test(u.pathname)) return u.href;
-      } catch (e) { /* ignore bad links */ }
+        var u = new URL(a.href, location.href);
+        var inner = u.searchParams.get("url") || u.searchParams.get("u");
+        if (inner && /^https?:/i.test(inner)) return inner;
+        if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+      } catch (e) { /* bad link */ }
     }
     return "";
   }
 
-  window.__jp = { fill: fill, scan: scan, submit: submit, submitted: submitted, hasForm: hasForm, atsLink: atsLink, captchaState: captchaState };
+  function isEasyApply() {
+    var b = document.querySelectorAll("button, a");
+    for (var i = 0; i < b.length; i++) if (/^easy apply$/i.test(txt(b[i].innerText)) && visible(b[i])) return true;
+    return false;
+  }
+
+  // Click a plain "Apply" button (not Easy Apply). Used when the page has no direct link.
+  function clickApply() {
+    var b = document.querySelectorAll("button, [role='button']");
+    for (var i = 0; i < b.length; i++) {
+      var t = txt(b[i].innerText || b[i].getAttribute("aria-label") || "");
+      if (/^apply( now| on (the )?company (site|website))?$/i.test(t) && visible(b[i]) && !b[i].disabled) { b[i].click(); return true; }
+    }
+    return false;
+  }
+
+  window.__jp = { fill: fill, scan: scan, submit: submit, submitted: submitted, hasForm: hasForm, applyHref: applyHref, isEasyApply: isEasyApply, clickApply: clickApply, captchaState: captchaState };
 })();

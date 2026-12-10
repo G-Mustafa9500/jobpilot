@@ -365,6 +365,21 @@
       <button class="btn btn-primary" id="btn-save-profile" style="width:fit-content;margin-top:10px">Read CV &amp; save profile</button>
       <div id="prof-alert"></div>
       <div id="prof-preview" style="margin-top:12px"></div>
+      <div class="card" id="apply-card" style="margin-top:16px">
+        <div class="card-title">Application answers</div>
+        <div class="card-sub">Your name, email, phone, location and links are taken from the profile above. Only these extra answers are asked here. Agreements and captchas are always left to you.</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px">
+          <div><label>Need visa sponsorship?</label><select id="ap-sponsorship"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div><label>Allowed to work there?</label><select id="ap-workauth"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+          <div><label>Open to relocation?</label><select id="ap-relocate"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        </div>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-weight:400">
+          <input id="ap-auto" type="checkbox" style="width:auto;margin-top:3px" />
+          <span>Submit automatically — only Greenhouse and Lever, only when nothing is left for me and no captcha shows. Max 10 a day. Off by default.</span>
+        </label>
+        <button class="btn btn-primary" id="btn-save-apply" style="width:fit-content;margin-top:12px">Save answers</button>
+        <div id="apply-alert"></div>
+      </div>
     </div>
 
     <div id="page-settings" class="page">
@@ -415,31 +430,6 @@
       </div>
     </div>
 
-    <div class="card" id="apply-card" style="margin-top:16px">
-      <div class="card-title">Apply Details</div>
-      <div class="card-sub">Used by the Apply button to fill application forms. Stored only on this computer. JobPilot never ticks agreements or solves captchas — those stay yours.</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
-        <div><label>First name</label><input id="ap-first" type="text" /></div>
-        <div><label>Last name</label><input id="ap-last" type="text" /></div>
-        <div><label>Email</label><input id="ap-email" type="text" /></div>
-        <div><label>Phone (with country code)</label><input id="ap-phone" type="text" /></div>
-        <div><label>City</label><input id="ap-city" type="text" /></div>
-        <div><label>Country</label><input id="ap-country" type="text" placeholder="e.g. Pakistan" /></div>
-        <div><label>LinkedIn URL</label><input id="ap-linkedin" type="text" placeholder="https://" /></div>
-        <div><label>GitHub URL</label><input id="ap-github" type="text" placeholder="https://" /></div>
-        <div><label>Website / portfolio</label><input id="ap-website" type="text" placeholder="https://" /></div>
-        <div></div>
-        <div><label>Need visa sponsorship?</label><select id="ap-sponsorship"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-        <div><label>Legally allowed to work there?</label><select id="ap-workauth"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-        <div><label>Open to relocation?</label><select id="ap-relocate"><option value="">Do not answer</option><option value="yes">Yes</option><option value="no">No</option></select></div>
-      </div>
-      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-weight:400">
-        <input id="ap-auto" type="checkbox" style="width:auto;margin-top:3px" />
-        <span>Submit automatically — only Greenhouse and Lever forms, only when nothing is left for me and no captcha is showing. Up to 10 a day. Off by default.</span>
-      </label>
-      <button class="btn btn-primary" id="btn-save-apply" style="width:fit-content;margin-top:12px">Save Apply Details</button>
-      <div id="apply-alert"></div>
-    </div>
 
   </div><!-- /main -->
 </div>
