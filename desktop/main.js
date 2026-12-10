@@ -269,6 +269,25 @@ function personFromProfile(structured) {
     linkedin: link(/linkedin\.com/i), github: link(/github\.com/i), website: other,
   };
 }
+// Merge the job-specific CV edits into the saved profile. Only reword what already exists:
+// summary, bullets of matching roles, and skill order. Nothing is invented or removed.
+function tailoredProfile(structured, tcv) {
+  const out = { ...structured };
+  const t = (v, n) => String(v ?? "").trim().slice(0, n);
+  if (!tcv || typeof tcv !== "object") return out;
+  if (t(tcv.summary, 3000)) out.summary = t(tcv.summary, 3000);
+  const hl = Array.isArray(tcv.experienceHighlights) ? tcv.experienceHighlights : [];
+  out.experience = (structured.experience || []).map((e) => {
+    const m = hl.find((h) => t(h?.company, 200).toLowerCase() === String(e.company || "").trim().toLowerCase() && t(h?.role, 200).toLowerCase() === String(e.title || "").trim().toLowerCase());
+    const bullets = Array.isArray(m?.bullets) ? m.bullets.map((b) => t(b, 1000)).filter(Boolean).slice(0, 5) : [];
+    return bullets.length ? { ...e, bullets } : e;
+  });
+  const first = (Array.isArray(tcv.skillsToEmphasise) ? tcv.skillsToEmphasise : []).map((s) => t(s, 100).toLowerCase());
+  const skills = structured.skills || [];
+  out.skills = [...skills.filter((s) => first.includes(s.toLowerCase())), ...skills.filter((s) => !first.includes(s.toLowerCase()))];
+  return out;
+}
+
 ipcMain.handle("apply:profile:get", () => ({ ...APPLY_DEFAULTS, ...store.get("applyProfile", {}) }));
 ipcMain.handle("apply:profile:set", (_, a) => { store.set("applyProfile", cleanApplyProfile(a)); return { ok: true }; });
 function applyCapState() {
@@ -295,7 +314,7 @@ ipcMain.handle("apply:run", async (_, req) => {
     // "Current company" only when the newest job on the CV has no end date (i.e. it is still ongoing).
     const latest = Array.isArray(structured.experience) ? structured.experience[0] : null;
     const currentCompany = latest && /^$|present|current|now|ongoing/i.test(String(latest.end || "").trim()) ? String(latest.company || "").slice(0, 200) : "";
-    const resumeFile = await applyEngine.buildResumePdf(structured);
+    const resumeFile = await applyEngine.buildResumePdf(tailoredProfile(structured, req.tailoredCv));
     const win = ensureScraperWindow(true);
     const report = await applyEngine.runAssistedApply(
       { win, loadUrl },

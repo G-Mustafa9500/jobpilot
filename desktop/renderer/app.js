@@ -905,7 +905,8 @@ async function runApplyFor(id, opts) {
   if (!pr.ok || !structured) return { error: "Save your profile first (My Profile)." };
   const t = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}/tailor`, method: "POST", body: {}, ai: true });
   const coverLetter = t.ok ? (t.data?.tailor?.coverLetter?.body || "") : "";
-  const rep = await jp.applyRun({ url: j.url, structured, coverLetter, auto: opts.auto === true });
+  const tailoredCv = t.ok ? t.data?.tailor?.tailoredCv : null;
+  const rep = await jp.applyRun({ url: j.url, structured, coverLetter, tailoredCv, auto: opts.auto === true });
   if (!rep.error && rep.submitted) {
     const ok = (await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status: "applied" } })).ok;
     if (ok) { const row = dashJobs.find((x) => x.id === id); if (row) row.status = "applied"; }
