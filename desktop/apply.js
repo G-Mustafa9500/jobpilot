@@ -12,7 +12,11 @@ const os = require("os");
 const path = require("path");
 const { BrowserWindow } = require("electron");
 
-const SUBMIT_HOSTS = [/(^|\.)greenhouse\.io$/i, /(^|\.)lever\.co$/i];
+const SUBMIT_HOSTS = [
+  /(^|\.)greenhouse\.io$/i, /(^|\.)lever\.co$/i, /(^|\.)ashbyhq\.com$/i, /(^|\.)workable\.com$/i,
+  /(^|\.)recruitee\.com$/i, /(^|\.)breezy\.hr$/i, /(^|\.)bamboohr\.com$/i, /(^|\.)teamtailor\.com$/i,
+  /(^|\.)smartrecruiters\.com$/i, /(^|\.)personio\.(de|com)$/i,
+];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -107,17 +111,88 @@ async function attachResume(win, file) {
   }
 }
 
+async function waitForCaptcha(win, ms = 180_000) {
+  try { win.show(); win.focus(); } catch { /* window gone */ }
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await sleep(2000);
+    try {
+      await inject(win);
+      if (await run(win, "window.__jp.captchaSolved()")) return true;
+    } catch { /* page navigating */ }
+  }
+  return false;
+}
+
 /**
  * Decides whether it is safe to press Submit. Every condition must hold.
  * Exported so it can be tested without a browser.
  */
 function canAutoSubmit({ host, userEnabled, remaining, captcha, hosts = SUBMIT_HOSTS, hasCoverIfNeeded = true }) {
   if (!userEnabled) return { ok: false, why: "Form filled. Review it and press Submit yourself." };
-  if (!hosts.some((re) => re.test(host))) return { ok: false, why: "Only Greenhouse and Lever forms can be submitted automatically." };
+  if (!hosts.some((re) => re.test(host))) return { ok: false, why: "Automatic submit works only on known application sites (Greenhouse, Lever, Ashby, Workable and similar)." };
   if (remaining.length) return { ok: false, why: `${remaining.length} required item${remaining.length === 1 ? "" : "s"} still need${remaining.length === 1 ? "s" : ""} you.` };
   if (captcha === "visible") return { ok: false, why: "The form shows a captcha, which only you can complete." };
   if (!hasCoverIfNeeded) return { ok: false, why: "A cover letter is needed." };
   return { ok: true, why: "" };
+}
+
+// LinkedIn Easy Apply: a dialog with several steps. Fill each step, move on, and submit on the last one
+// (only when auto-submit is on). If anything required cannot be answered, stop and leave the dialog open.
+async function runEasyApply(deps, opts, report) {
+  const { win } = deps;
+  const person = opts.person;
+  const data = {
+    firstName: person.firstName, lastName: person.lastName, email: person.email, phone: person.phone,
+    linkedin: person.linkedin, github: person.github, website: person.website, city: person.city, country: person.country,
+    sponsorship: person.sponsorship, workAuth: person.workAuth, relocate: person.relocate,
+    currentCompany: opts.currentCompany || "", coverLetter: opts.coverLetter || "",
+  };
+  report.host = "linkedin.com";
+  if (!(await run(win, "window.__jp.easyOpen()"))) { report.note = "Could not open the Easy Apply window. The page is open: apply there yourself."; return report; }
+  await sleep(2500);
+  let lastSig = "";
+  for (let step = 0; step < 14; step++) {
+    if (!(await run(win, "window.__jp.easyOpenNow()"))) break;
+    const fr = await run(win, `window.__jp.fill(${JSON.stringify(data)})`);
+    report.filled.push(...fr.filled);
+    if (fr.resumeMarked && opts.resumeFile) {
+      if (await attachResume(win, opts.resumeFile)) report.filled.push({ label: "Resume/CV", as: "CV attached" });
+    }
+    report.filled.push(...(await run(win, "window.__jp.declineDemographics()")));
+    if (deps.answerQuestions) {
+      const qs = await run(win, "window.__jp.questions()");
+      if (qs.length) {
+        let answers = {};
+        try { answers = await deps.answerQuestions(qs); } catch { /* leave for the person */ }
+        report.filled.push(...(await run(win, `window.__jp.applyAnswers(${JSON.stringify(answers)})`)));
+      }
+    }
+    report.filled.push(...(await run(win, "window.__jp.tickConsents()")));
+    await sleep(400);
+    const scan = await run(win, "window.__jp.scan()");
+    if (scan.remaining.length) {
+      report.remaining = scan.remaining; report.ok = true;
+      report.note = "Easy Apply needs an answer JobPilot could not give. The window is open for you.";
+      return report;
+    }
+    const action = await run(win, "window.__jp.easyAdvance()");
+    if (!action) { report.note = "Could not find the next button in Easy Apply. The window is open for you."; report.ok = true; return report; }
+    if (action.startsWith("submit") && !opts.autoSubmit) {
+      report.ok = true; report.note = "Easy Apply is filled and ready. Press Submit application yourself."; return report;
+    }
+    await run(win, `window.__jp.easyClick(${JSON.stringify(action)})`);
+    await sleep(1800);
+    if (await run(win, "window.__jp.easySent()")) { report.ok = true; report.submitted = true; report.note = "Submitted through Easy Apply."; return report; }
+    const sig = await run(win, "(document.querySelector(\"[role='dialog']\")||document.body).innerText.slice(0,300)");
+    if (sig === lastSig && (await run(win, "window.__jp.easyErrors()")) > 0) {
+      report.ok = true; report.note = "Easy Apply is asking for something JobPilot could not fill. The window is open for you."; return report;
+    }
+    lastSig = sig;
+  }
+  report.ok = true;
+  report.note = report.submitted ? report.note : "Easy Apply did not finish. The window is open for you.";
+  return report;
 }
 
 /**
@@ -168,6 +243,7 @@ async function runAssistedApply(deps, opts) {
   if (!found) {
     let easy = false;
     try { easy = await run(win, "window.__jp ? window.__jp.isEasyApply() : false"); } catch { /* ignore */ }
+    if (easy && opts.complete) return await runEasyApply(deps, opts, report);
     report.note = easy
       ? "This job uses LinkedIn Easy Apply, which JobPilot does not fill. The job page is open: apply there yourself."
       : "Could not reach a fillable application form. The page is open: apply there yourself.";
@@ -190,7 +266,28 @@ async function runAssistedApply(deps, opts) {
     if (report.resumeAttached) report.filled.push({ label: "Resume/CV", as: "CV attached" });
   }
   await sleep(500);
-  const after = await run(win, "window.__jp.scan()");
+  if (opts.complete) {
+    // "Complete everything" (opt-in): decline demographic questions, let the AI answer the open ones, tick consents.
+    report.filled.push(...(await run(win, "window.__jp.declineDemographics()")));
+    if (deps.answerQuestions) {
+      const qs = await run(win, "window.__jp.questions()");
+      if (qs.length) {
+        let answers = {};
+        try { answers = await deps.answerQuestions(qs); } catch { /* AI unavailable: leave them for the person */ }
+        report.filled.push(...(await run(win, `window.__jp.applyAnswers(${JSON.stringify(answers)})`)));
+      }
+    }
+    report.filled.push(...(await run(win, "window.__jp.tickConsents()")));
+    await sleep(500);
+  }
+  let after = await run(win, "window.__jp.scan()");
+  // A visible captcha cannot be solved by JobPilot. Bring the window forward and wait for the person.
+  if (opts.complete && after.captcha === "visible") {
+    report.note = "Waiting for you to solve the captcha…";
+    if (await waitForCaptcha(win)) after = await run(win, "window.__jp.scan()");
+    else { report.remaining = after.remaining; report.captcha = "visible"; report.ok = true; report.note = "The captcha was not solved in time. The form is open for you."; return report; }
+    after.captcha = "none";
+  }
   report.remaining = after.remaining;
   report.captcha = after.captcha;
   report.ok = true;
@@ -209,6 +306,11 @@ async function runAssistedApply(deps, opts) {
     try {
       await inject(win);
       if (await run(win, "window.__jp.submitted()")) { report.submitted = true; break; }
+      // The click may raise a captcha challenge. Let the person solve it, then keep waiting.
+      if (opts.complete && (await run(win, "window.__jp.captchaState()")) === "visible" && !(await run(win, "window.__jp.captchaSolved()"))) {
+        await waitForCaptcha(win);
+        i = 0;
+      }
     } catch { /* navigating */ }
   }
   report.note = report.submitted

@@ -311,14 +311,21 @@ ipcMain.handle("apply:run", async (_, req) => {
       return { error: "Your Profile needs a name, email and phone. Add them to your CV text and save the profile again." };
     }
     const cap = applyCapState();
+    // Opt-in "complete everything": AI answers open questions, ticks consent boxes, waits for a captcha.
+    const full = req.auto === true;
+    const jobId = typeof req.jobId === "string" && /^[a-f0-9]{24}$/i.test(req.jobId) ? req.jobId : "";
+    const answerQuestions = full && jobId ? async (qs) => {
+      const r = await apiCall({ path: `/api/jobs/${jobId}/answers`, method: "POST", body: { questions: qs }, ai: true });
+      return r.ok ? r.data?.answers || {} : {};
+    } : null;
     // "Current company" only when the newest job on the CV has no end date (i.e. it is still ongoing).
     const latest = Array.isArray(structured.experience) ? structured.experience[0] : null;
     const currentCompany = latest && /^$|present|current|now|ongoing/i.test(String(latest.end || "").trim()) ? String(latest.company || "").slice(0, 200) : "";
     const resumeFile = await applyEngine.buildResumePdf(tailoredProfile(structured, req.tailoredCv));
     const win = ensureScraperWindow(true);
     const report = await applyEngine.runAssistedApply(
-      { win, loadUrl },
-      { url: req.url, person, coverLetter, resumeFile, currentCompany, autoSubmit: req.auto === true && cap.remaining > 0 },
+      { win, loadUrl, answerQuestions },
+      { url: req.url, person, coverLetter, resumeFile, currentCompany, autoSubmit: req.auto === true && cap.remaining > 0, complete: full },
     );
     if (req.auto === true && cap.remaining <= 0 && !report.submitted) {
       report.note = `Daily limit of ${cap.limit} automatic submissions reached. ${report.note}`.trim();
@@ -373,7 +380,7 @@ async function rawApi(base, { path: p, method, body }, aiHeaders) {
   return { status: r.status, ok: r.ok, data };
 }
 
-ipcMain.handle("jp:api", async (_, req) => {
+async function apiCall(req) {
   const base = jpBase();
   if (!base) return { status: 0, ok: false, data: { error: "Set a valid JobPilot URL in Settings." } };
   if (!req || !apiPathOk(req.path) || (req.method !== "GET" && req.method !== "POST" && req.method !== "PUT" && req.method !== "PATCH" && req.method !== "DELETE")) {
@@ -424,7 +431,8 @@ ipcMain.handle("jp:api", async (_, req) => {
   } catch {
     return { status: 0, ok: false, data: { error: "Request to JobPilot failed or timed out." } };
   }
-});
+}
+ipcMain.handle("jp:api", (_, req) => apiCall(req));
 
 // Search LinkedIn jobs
 ipcMain.handle("scraper:search", async (_, { site, query, location, remote }) => {

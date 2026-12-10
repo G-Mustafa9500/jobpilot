@@ -256,6 +256,10 @@ function csv(s) {
 }
 
 function loadHomeForm() {
+  const auto = document.getElementById("h-auto");
+  auto.checked = plan.autoApply && rules.mode === "auto";
+  auto.disabled = !plan.autoApply;
+  document.getElementById("h-auto-wrap").style.opacity = plan.autoApply ? "1" : "0.5";
   document.getElementById("h-titles").value = rules.titles || "";
   document.getElementById("h-locations").value = rules.locations || "";
 }
@@ -872,6 +876,12 @@ function renderDashboard() {
 
 document.getElementById("dash-filter").addEventListener("change", renderDashboard);
 
+document.getElementById("h-auto").addEventListener("change", async (e) => {
+  const next = normalizeRules({ ...rules, mode: e.target.checked ? "auto" : "off" });
+  if (await saveSettings({ rules: next })) { rules = next; loadRulesForm(); }
+  else { e.target.checked = !e.target.checked; showAlert("home-alert", "error", "Could not save this setting."); }
+});
+
 // ── Assisted apply ─────────────────────────────────────────────
 const AP_FIELDS = { sponsorship: "ap-sponsorship", workAuth: "ap-workauth", relocate: "ap-relocate" };
 
@@ -906,7 +916,7 @@ async function runApplyFor(id, opts) {
   const t = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}/tailor`, method: "POST", body: {}, ai: true });
   const coverLetter = t.ok ? (t.data?.tailor?.coverLetter?.body || "") : "";
   const tailoredCv = t.ok ? t.data?.tailor?.tailoredCv : null;
-  const rep = await jp.applyRun({ url: j.url, structured, coverLetter, tailoredCv, auto: opts.auto === true });
+  const rep = await jp.applyRun({ url: j.url, structured, coverLetter, tailoredCv, jobId: id, auto: opts.auto === true });
   if (!rep.error && rep.submitted) {
     const ok = (await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status: "applied" } })).ok;
     if (ok) { const row = dashJobs.find((x) => x.id === id); if (row) row.status = "applied"; }

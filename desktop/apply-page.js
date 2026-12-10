@@ -180,7 +180,15 @@
   function yesNoRe(a) { return a === "yes" ? /^\s*yes\b/i : /^\s*no\b/i; }
   function escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
+  var easyMode = false;   // LinkedIn Easy Apply: the form is the open dialog, not a page <form>
+  function dialogRoot() {
+    var d = document.querySelectorAll("[role='dialog'], .jobs-easy-apply-modal");
+    for (var i = 0; i < d.length; i++) if (visible(d[i]) && controlsIn(d[i]) + d[i].querySelectorAll("button").length > 0) return d[i];
+    return null;
+  }
+
   function formRoot() {
+    if (easyMode) { var dr = dialogRoot(); if (dr) return dr; }
     return document.querySelector("form#application-form, form#application_form, form.application-form, form[action*='apply'], form") || document.body;
   }
 
@@ -245,7 +253,7 @@
         return;
       }
       if (type === "file") {
-        if (kind === "resume" && !(el.files && el.files.length)) add("Resume/CV", "not attached");
+        if (kind === "resume" && !easyMode && !(el.files && el.files.length)) add("Resume/CV", "not attached");
         return;
       }
       if (!isRequired(el, label)) return;
@@ -325,6 +333,170 @@
     return { filled: filled, remaining: s.remaining, captcha: s.captcha, resumeMarked: resumeMarked };
   }
 
+  // ── Open questions: collected, answered elsewhere (AI), then written back by id ──────────────
+  var DECLINE = /decline|prefer not|don.?t wish|do not wish|not to (say|answer|disclose|identify)|rather not/i;
+
+  function comboOptions(el) {
+    return new Promise(function (resolve) {
+      var control = comboControl(el);
+      el.focus();
+      control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      setTimeout(function () {
+        var names = [];
+        document.querySelectorAll("[role='option'], [class*='select__option']").forEach(function (o) {
+          if (!o.closest(".iti") && txt(o.innerText)) names.push(txt(o.innerText));
+        });
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        resolve(names.slice(0, 80));
+      }, 350);
+    });
+  }
+
+  async function questions() {
+    var out = [], n = 0, radiosDone = {};
+    var list = candidates();
+    for (var k = 0; k < list.length; k++) {
+      var el = list[k].el, label = list[k].label, type = (el.type || "").toLowerCase();
+      var kind = classify(el, label);
+      if (kind === "consent" || kind === "demographic" || kind === "resume" || type === "checkbox" || type === "file") continue;
+      var q = null, req = isRequired(el, label);
+      if (type === "radio") {
+        if (!el.name || radiosDone[el.name]) continue;
+        radiosDone[el.name] = 1;
+        var group = document.querySelectorAll('input[type="radio"][name="' + CSS.escape(el.name) + '"]');
+        if (Array.prototype.some.call(group, function (r) { return r.checked; })) continue;
+        var gl = groupLabel(el);
+        if (DEMOGRAPHIC.test(gl) || CONSENT.test(gl)) continue;
+        if (!(Array.prototype.some.call(group, function (r) { return r.required; }) || /\*\s*$/.test(gl))) continue;
+        q = { label: gl, type: "choice", options: Array.prototype.map.call(group, function (r) { return labelOf(r); }) };
+      } else {
+        if (!req) continue;
+        if (el.tagName === "SELECT") {
+          if (el.value) continue;
+          q = { label: label, type: "choice", options: Array.prototype.map.call(el.options, function (o) { return txt(o.text); }).filter(function (t) { return t && !/^(select|choose|please select|--)/i.test(t); }) };
+        } else if (isCombo(el)) {
+          if (hasComboValue(el)) continue;
+          q = { label: label, type: "choice", options: await comboOptions(el) };
+        } else {
+          if (txt(el.value)) continue;
+          q = { label: label, type: el.tagName === "TEXTAREA" ? "textarea" : "text" };
+        }
+      }
+      if (!q || !q.label) continue;
+      n++; q.id = "q" + n;
+      el.setAttribute("data-jp-q", q.id);
+      out.push(q);
+    }
+    return out.slice(0, 25);
+  }
+
+  async function applyAnswers(map) {
+    var done = [];
+    var ids = Object.keys(map || {});
+    for (var k = 0; k < ids.length; k++) {
+      var id = ids[k], val = String(map[id] || ""), el = document.querySelector('[data-jp-q="' + id + '"]');
+      if (!el || !val) continue;
+      var type = (el.type || "").toLowerCase(), ok = false;
+      if (type === "radio") {
+        var group = document.querySelectorAll('input[type="radio"][name="' + CSS.escape(el.name) + '"]');
+        for (var g = 0; g < group.length; g++) if (labelOf(group[g]) === val) { group[g].click(); ok = true; break; }
+      } else if (el.tagName === "SELECT") {
+        for (var o = 0; o < el.options.length; o++) if (txt(el.options[o].text) === val) {
+          el.value = el.options[o].value;
+          el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true }));
+          ok = true; break;
+        }
+      } else if (isCombo(el)) {
+        ok = await pickCombo(el, new RegExp("^\s*" + escRe(val) + "\s*$", "i"));
+      } else {
+        setText(el, val); ok = true;
+      }
+      if (ok) done.push({ label: type === "radio" ? groupLabel(el) : labelOf(el), as: type === "radio" || el.tagName === "SELECT" || isCombo(el) ? val : "answer written" });
+    }
+    return done;
+  }
+
+  // Required demographic questions: choose the "decline to answer" option when the form offers one.
+  async function declineDemographics() {
+    var done = [], radiosDone = {};
+    var list = candidates();
+    for (var k = 0; k < list.length; k++) {
+      var el = list[k].el, label = list[k].label, type = (el.type || "").toLowerCase();
+      if (type === "radio") {
+        if (!el.name || radiosDone[el.name]) continue;
+        radiosDone[el.name] = 1;
+        var gl = groupLabel(el);
+        if (!DEMOGRAPHIC.test(gl)) continue;
+        var group = document.querySelectorAll('input[type="radio"][name="' + CSS.escape(el.name) + '"]');
+        if (Array.prototype.some.call(group, function (r) { return r.checked; })) continue;
+        for (var g = 0; g < group.length; g++) if (DECLINE.test(labelOf(group[g]))) { group[g].click(); done.push({ label: gl, as: "declined to answer" }); break; }
+      } else if (DEMOGRAPHIC.test(label) && isRequired(el, label)) {
+        if (el.tagName === "SELECT" && !el.value) {
+          for (var o = 0; o < el.options.length; o++) if (DECLINE.test(el.options[o].text)) {
+            el.value = el.options[o].value; el.dispatchEvent(new Event("change", { bubbles: true }));
+            done.push({ label: label, as: "declined to answer" }); break;
+          }
+        } else if (isCombo(el) && !hasComboValue(el)) {
+          if (await pickCombo(el, DECLINE)) done.push({ label: label, as: "declined to answer" });
+        }
+      }
+    }
+    return done;
+  }
+
+  // Opt-in: tick the consent / agreement boxes the form requires. Returns what was ticked.
+  function tickConsents() {
+    var done = [];
+    candidates().forEach(function (c) {
+      var el = c.el;
+      if ((el.type || "").toLowerCase() !== "checkbox" || el.checked) return;
+      if (CONSENT.test(c.label) && isRequired(el, c.label)) { el.click(); done.push({ label: c.label, as: "agreed" }); }
+    });
+    return done;
+  }
+
+  // reCAPTCHA / hCaptcha fill a hidden response field once a person has solved the challenge.
+  function captchaSolved() {
+    var f = document.querySelectorAll("textarea[name*='captcha-response'], input[name*='captcha-response'], textarea#g-recaptcha-response");
+    for (var i = 0; i < f.length; i++) if (txt(f[i].value)) return true;
+    return false;
+  }
+
+  // ── LinkedIn Easy Apply (multi-step dialog) ──────────────────────────────────────────────
+  function easyOpen() {
+    var b = document.querySelectorAll("button, a");
+    for (var i = 0; i < b.length; i++) {
+      var t = txt(b[i].innerText || b[i].getAttribute("aria-label") || "");
+      if (/^easy apply\b/i.test(t) && visible(b[i])) { b[i].click(); easyMode = true; return true; }
+    }
+    return false;
+  }
+  function easyAdvance() {
+    var dr = dialogRoot(); if (!dr) return "";
+    var order = [["submit", /submit application/i], ["review", /review/i], ["next", /^(next|continue)\b|continue to next step/i]];
+    var btns = dr.querySelectorAll("button");
+    for (var o = 0; o < order.length; o++) {
+      for (var i = 0; i < btns.length; i++) {
+        var t = txt(btns[i].innerText) + " " + (btns[i].getAttribute("aria-label") || "");
+        if (order[o][1].test(t) && visible(btns[i]) && !btns[i].disabled) return order[o][0] + ":" + i;
+      }
+    }
+    return "";
+  }
+  function easyClick(spec) {
+    var dr = dialogRoot(); if (!dr) return false;
+    var idx = +String(spec).split(":")[1], b = dr.querySelectorAll("button")[idx];
+    if (!b) return false; b.click(); return true;
+  }
+  function easySent() {
+    return /application (was )?sent|your application was sent|application submitted/i.test(txt(document.body ? document.body.innerText : ""));
+  }
+  function easyErrors() {
+    var dr = dialogRoot(); if (!dr) return 0;
+    return dr.querySelectorAll("[aria-invalid='true'], [class*='error' i]:not(:empty), .artdeco-inline-feedback--error").length;
+  }
+  function easyOpenNow() { return !!dialogRoot(); }
+
   function findSubmit() {
     var root = formRoot();
     var btns = root.querySelectorAll("button, input[type='submit'], a.postings-btn");
@@ -386,5 +558,5 @@
     return false;
   }
 
-  window.__jp = { fill: fill, scan: scan, submit: submit, submitted: submitted, hasForm: hasForm, applyHref: applyHref, isEasyApply: isEasyApply, clickApply: clickApply, captchaState: captchaState };
+  window.__jp = { easyOpen: easyOpen, easyAdvance: easyAdvance, easyClick: easyClick, easySent: easySent, easyErrors: easyErrors, easyOpenNow: easyOpenNow, captchaSolved: captchaSolved, questions: questions, applyAnswers: applyAnswers, declineDemographics: declineDemographics, tickConsents: tickConsents, fill: fill, scan: scan, submit: submit, submitted: submitted, hasForm: hasForm, applyHref: applyHref, isEasyApply: isEasyApply, clickApply: clickApply, captchaState: captchaState };
 })();
