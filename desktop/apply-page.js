@@ -1,0 +1,368 @@
+// Runs INSIDE the job-application page (injected by apply.js). Plain browser JavaScript.
+//
+// Rules this script follows, on purpose:
+//  - It only fills fields it can identify with confidence (name, email, phone, links, cover letter, a few
+//    yes/no questions the user has answered in advance).
+//  - It never ticks consent / agreement / terms boxes and never answers legal questions.
+//  - It never touches demographic (EEO) questions.
+//  - Anything it is unsure about is reported as "remaining" for the person to do.
+//  - It never clicks a captcha. It only reports whether one is visible.
+(function () {
+  "use strict";
+  if (window.__jp) return;
+
+  var txt = function (s) { return String(s || "").replace(/\s+/g, " ").trim(); };
+
+  function visible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    var r = el.getBoundingClientRect();
+    var s = getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && (r.width > 0 || r.height > 0);
+  }
+
+  function controlsIn(root) {
+    return root.querySelectorAll("input, select, textarea").length;
+  }
+
+  function labelOf(el) {
+    var t = "";
+    if (el.labels && el.labels.length) t = Array.prototype.map.call(el.labels, function (l) { return l.innerText; }).join(" ");
+    if (!t && el.id) {
+      var byFor = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (byFor) t = byFor.innerText;
+    }
+    if (!t) t = el.getAttribute("aria-label") || "";
+    if (!t && el.getAttribute("aria-labelledby")) {
+      t = el.getAttribute("aria-labelledby").split(" ").map(function (i) {
+        var n = document.getElementById(i);
+        return n ? n.innerText : "";
+      }).join(" ");
+    }
+    if (!t) {
+      var wrap = el.closest("label");
+      if (wrap) t = wrap.innerText;
+    }
+    if (!t) {
+      // Walk up to the nearest small container (a few controls at most) and use its label/legend.
+      var node = el.parentElement;
+      for (var i = 0; i < 4 && node; i++, node = node.parentElement) {
+        if (controlsIn(node) > 6) break;
+        var l = node.querySelector("label, legend, .application-label, [class*='label']");
+        if (l && txt(l.innerText)) { t = l.innerText; break; }
+      }
+    }
+    if (!t) t = el.placeholder || el.name || el.id || "";
+    return txt(t);
+  }
+
+  function groupLabel(radio) {
+    var fs = radio.closest("fieldset");
+    if (fs) { var lg = fs.querySelector("legend"); if (lg && txt(lg.innerText)) return txt(lg.innerText); }
+    var node = radio.parentElement;
+    for (var i = 0; i < 5 && node; i++, node = node.parentElement) {
+      var l = node.querySelector("legend, label.group-label, .application-label, [class*='question'], [class*='label']");
+      if (l && txt(l.innerText) && !l.contains(radio)) return txt(l.innerText);
+    }
+    return txt(radio.name);
+  }
+
+  function isRequired(el, label) {
+    return !!(el.required || el.getAttribute("aria-required") === "true" || /\*\s*$/.test(label) || /\(required\)/i.test(label));
+  }
+
+  function setText(el, value) {
+    var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    var setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+    el.focus();
+    setter.call(el, value);          // React ignores a plain `el.value = x`
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+  }
+
+  var CONSENT = /agree|consent|acknowledg|arbitrat|terms|privacy|certify|i have read|i accept|gdpr|data processing/i;
+  var DEMOGRAPHIC = /gender|race|ethnic|veteran|disabilit|pronoun|sexual orientation|hispanic|transgender/i;
+
+  function classify(el, label) {
+    var key = (label + " " + (el.name || "") + " " + (el.id || "") + " " + (el.getAttribute("autocomplete") || "")).toLowerCase();
+    var type = (el.type || "").toLowerCase();
+
+    if (type === "file") {
+      if (/resume|cv|curriculum/.test(key)) return "resume";
+      return "skip";
+    }
+    if (type === "checkbox") return CONSENT.test(label) ? "consent" : "skip";
+    if (DEMOGRAPHIC.test(label)) return "demographic";
+    if (CONSENT.test(label)) return "consent";
+
+    if (type === "email" || /e-?mail/.test(key)) return "email";
+    if (type === "tel") return "phone";
+    if (/phone|mobile|\bcell\b/.test(key)) return "phone";
+    if (/first.?name|given.?name|forename/.test(key)) return "first";
+    if (/last.?name|family.?name|surname/.test(key)) return "last";
+    if (/linkedin/.test(key)) return "linkedin";
+    if (/github/.test(key)) return "github";
+    if (/website|portfolio|personal (site|url)|\burl\b/.test(key) && !/company|employer/.test(key)) return "website";
+    if (/cover.?letter/.test(key) || (/additional information/.test(key) && /(^|\.)lever\.co$/i.test(location.hostname))) return "cover";
+    if (/^\s*country\b|country of residence/i.test(label)) return "country";
+    if (/(current|present|most recent) (company|employer|organi[sz]ation)|^\s*company( name)?\s*\*?\s*$|^\s*employer\b/i.test(label)) return "company";
+    if (/(^|\b)(full|legal|your)?\s*name\b/.test(txt(label).toLowerCase()) &&
+        !/company|organi[sz]ation|employer|school|university|user|reference|manager/.test(key)) return "full";
+    if (/current location|\bcity\b|where are you (based|located)/.test(key)) return "city";
+    if (/sponsor/.test(key)) return "sponsorship";
+    if (/authori[sz]ed to work|legally (authori[sz]ed|eligible)|right to work|work authori[sz]ation/.test(key)) return "workAuth";
+    if (/relocat/.test(key)) return "relocate";
+    return "other";
+  }
+
+  function pickYesNo(el, answer) {
+    // `answer` is "yes" or "no". Returns true if the control was set.
+    var want = answer === "yes" ? /^\s*yes\b/i : /^\s*no\b/i;
+    if (el.tagName === "SELECT") {
+      for (var i = 0; i < el.options.length; i++) {
+        if (want.test(el.options[i].text)) {
+          el.value = el.options[i].value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }
+      }
+      return false;
+    }
+    if (el.type === "radio" && el.name) {
+      var group = document.querySelectorAll('input[type="radio"][name="' + CSS.escape(el.name) + '"]');
+      for (var j = 0; j < group.length; j++) {
+        var lab = labelOf(group[j]);
+        if (want.test(lab) || want.test(group[j].value)) { group[j].click(); return true; }
+      }
+      return false;
+    }
+    if (el.type === "text" && el.getAttribute("role") !== "combobox") { setText(el, answer === "yes" ? "Yes" : "No"); return true; }
+    return false;
+  }
+
+  function comboControl(el) { return el.closest("[class*='control']") || el.parentElement; }
+  // True only when the dropdown itself shows a chosen value (looked up inside its own control box).
+  function hasComboValue(el) {
+    var c = comboControl(el);
+    return !!(c && c.querySelector("[class*='singleValue'], [class*='single-value'], [class*='multiValue'], [class*='multi-value']"));
+  }
+
+  // React-select style dropdowns: typing does nothing. Open the menu and click the option.
+  // Succeeds only if the control then really displays a value; otherwise reports false (left for the person).
+  function pickCombo(el, want) {
+    return new Promise(function (resolve) {
+      var control = comboControl(el);
+      el.focus();
+      control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      var tries = 0;
+      (function look() {
+        var opts = document.querySelectorAll("[role='option'], [class*='select__option']");
+        for (var i = 0; i < opts.length; i++) {
+          if (opts[i].closest(".iti")) continue;           // phone-country picker is not a form answer
+          if (want.test(txt(opts[i].innerText))) {
+            opts[i].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+            opts[i].click();
+            return setTimeout(function () { resolve(hasComboValue(el)); }, 250);
+          }
+        }
+        if (++tries > 8) {
+          el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          return resolve(false);
+        }
+        if (tries === 3) el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true }));
+        setTimeout(look, 120);
+      })();
+    });
+  }
+
+  function isCombo(el) { return el.getAttribute("role") === "combobox"; }
+  function yesNoRe(a) { return a === "yes" ? /^\s*yes\b/i : /^\s*no\b/i; }
+  function escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  function formRoot() {
+    return document.querySelector("form#application-form, form#application_form, form.application-form, form[action*='apply'], form") || document.body;
+  }
+
+  function candidates() {
+    var all = formRoot().querySelectorAll("input, select, textarea");
+    var out = [];
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i], type = (el.type || "").toLowerCase();
+      if (/^(hidden|submit|button|reset|image|search)$/.test(type)) continue;
+      if (type !== "file" && !visible(el)) continue;           // file inputs are usually hidden behind a button
+      if (el.disabled || el.readOnly) continue;
+      var label = labelOf(el);
+      // React-select renders an extra unlabeled, required-looking input per dropdown. Ignore those clones.
+      if (!label && !el.name && !el.id && !el.placeholder) continue;
+      out.push({ el: el, label: label });
+    }
+    return out;
+  }
+
+  function captchaState() {
+    var hc = document.querySelector(".h-captcha, iframe[src*='hcaptcha.com']");
+    if (hc) {
+      var holder = hc.closest(".h-captcha") || hc;
+      if (holder.getAttribute && holder.getAttribute("data-size") === "invisible") return "invisible";
+      if (visible(hc)) return "visible";
+    }
+    var rc = document.querySelector("iframe[src*='recaptcha'][src*='anchor'], .g-recaptcha");
+    if (rc) {
+      if (rc.closest(".grecaptcha-badge") || document.querySelector(".grecaptcha-badge")) return "invisible";
+      var box = rc.closest(".g-recaptcha") || rc;
+      if (box.getAttribute && box.getAttribute("data-size") === "invisible") return "invisible";
+      if (visible(rc)) return "visible";
+    }
+    if (document.querySelector("[data-sitekey], iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='turnstile']")) return "invisible";
+    return "none";
+  }
+
+  function scan() {
+    // Required things that are still empty. Never reports optional fields.
+    var remaining = [], seen = {};
+    var add = function (label, why) {
+      var k = label + "|" + why;
+      if (!seen[k]) { seen[k] = 1; remaining.push({ label: label || "(unnamed question)", why: why }); }
+    };
+    var radiosDone = {};
+    candidates().forEach(function (c) {
+      var el = c.el, type = (el.type || "").toLowerCase(), label = c.label;
+      var kind = classify(el, label);
+      if (kind === "demographic") return;
+      if (type === "radio") {
+        if (!el.name || radiosDone[el.name]) return;
+        radiosDone[el.name] = 1;
+        var group = document.querySelectorAll('input[type="radio"][name="' + CSS.escape(el.name) + '"]');
+        var anyChecked = Array.prototype.some.call(group, function (r) { return r.checked; });
+        var gl = groupLabel(el);
+        var req = Array.prototype.some.call(group, function (r) { return r.required; }) || /\*\s*$/.test(gl);
+        if (req && !anyChecked) add(gl, "needs your answer");
+        return;
+      }
+      if (type === "checkbox") {
+        if (isRequired(el, label) && !el.checked) add(label, CONSENT.test(label) ? "needs your agreement" : "needs your tick");
+        return;
+      }
+      if (type === "file") {
+        if (kind === "resume" && !(el.files && el.files.length)) add("Resume/CV", "not attached");
+        return;
+      }
+      if (!isRequired(el, label)) return;
+      var empty = el.tagName === "SELECT" ? (!el.value) : !txt(el.value);
+      if (el.getAttribute("role") === "combobox") empty = !hasComboValue(el) && !txt(el.value);
+      if (empty) add(label, kind === "consent" ? "needs your agreement" : "needs your answer");
+    });
+    return { remaining: remaining, captcha: captchaState() };
+  }
+
+  async function fill(D) {
+    var filled = [], radiosDone = {};
+    var note = function (label, as) { filled.push({ label: label, as: as }); };
+    var full = (D.firstName + " " + D.lastName).trim();
+    var resumeMarked = false;
+    var list = candidates();
+
+    for (var n = 0; n < list.length; n++) {
+      var el = list[n].el, label = list[n].label, kind = classify(el, label), type = (el.type || "").toLowerCase();
+
+      if (type === "radio") {
+        if (!el.name || radiosDone[el.name]) continue;
+        radiosDone[el.name] = 1;
+        var k2 = classify(el, groupLabel(el));
+        var ans = k2 === "sponsorship" ? D.sponsorship : k2 === "workAuth" ? D.workAuth : k2 === "relocate" ? D.relocate : "";
+        if ((ans === "yes" || ans === "no") && pickYesNo(el, ans)) note(groupLabel(el), ans);
+        continue;
+      }
+      if (kind === "resume") {
+        if (!resumeMarked) { el.setAttribute("data-jp-resume", "1"); resumeMarked = true; }
+        continue;
+      }
+      if (kind === "consent" || kind === "demographic" || kind === "skip" || type === "checkbox") continue;
+
+      // Dropdowns: only ever set by really choosing an option. A value we merely typed would not count.
+      if (isCombo(el)) {
+        if (kind === "sponsorship" || kind === "workAuth" || kind === "relocate") {
+          var a2 = D[kind];
+          if ((a2 === "yes" || a2 === "no") && !hasComboValue(el) && await pickCombo(el, yesNoRe(a2))) note(label, a2);
+        } else if (kind === "country" && D.country && !hasComboValue(el)) {
+          if (await pickCombo(el, new RegExp("^\\s*" + escRe(D.country), "i"))) note(label, D.country);
+        }
+        continue;
+      }
+      if (el.tagName === "SELECT") {
+        var a3 = kind === "sponsorship" || kind === "workAuth" || kind === "relocate" ? D[kind] : "";
+        if ((a3 === "yes" || a3 === "no") && !el.value && pickYesNo(el, a3)) note(label, a3);
+        continue;
+      }
+
+      var value = "";
+      switch (kind) {
+        case "email": value = D.email; break;
+        case "phone": value = D.phone; break;
+        case "first": value = D.firstName; break;
+        case "last": value = D.lastName; break;
+        case "full": value = full; break;
+        case "linkedin": value = D.linkedin; break;
+        case "github": value = D.github; break;
+        case "website": value = D.website; break;
+        case "city": value = D.city; break;
+        case "company": value = D.currentCompany; break;
+        case "cover": value = D.coverLetter; break;
+        case "sponsorship": case "workAuth": case "relocate": {
+          var a4 = D[kind];
+          if ((a4 === "yes" || a4 === "no") && pickYesNo(el, a4)) note(label, a4);
+          continue;
+        }
+        default: continue;
+      }
+      if (!value || txt(el.value)) continue;           // nothing to enter, or never overwrite what is already there
+      setText(el, value);
+      note(label, kind === "cover" ? "cover letter" : kind === "full" ? "full name" : kind);
+    }
+
+    var s = scan();
+    return { filled: filled, remaining: s.remaining, captcha: s.captcha, resumeMarked: resumeMarked };
+  }
+
+  function findSubmit() {
+    var root = formRoot();
+    var btns = root.querySelectorAll("button, input[type='submit'], a.postings-btn");
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i], t = txt(b.innerText || b.value || "").toLowerCase();
+      if (!visible(b) || b.disabled) continue;
+      if ((b.type === "submit" || /submit|send application|apply/.test(t)) && !/cancel|back|attach|dropbox|google drive|manually/.test(t)) return b;
+    }
+    return null;
+  }
+
+  function submitted() {
+    var body = txt(document.body ? document.body.innerText : "").toLowerCase();
+    return /thank you for (applying|your application|your interest)|application (has been )?(submitted|received)|we('| ha)ve received your application|your application was (sent|submitted)/.test(body) ||
+           /confirmation|\/thanks|submitted/i.test(location.pathname + location.search);
+  }
+
+  function submit() {
+    var b = findSubmit();
+    if (!b) return false;
+    b.click();
+    return true;
+  }
+
+  function hasForm() {
+    return candidates().length >= 3;
+  }
+
+  function atsLink() {
+    var a = document.querySelectorAll("a[href]");
+    for (var i = 0; i < a.length; i++) {
+      try {
+        var u = new URL(a[i].href, location.href);
+        if (/(^|\.)(greenhouse\.io|lever\.co)$/i.test(u.hostname) && /\/(jobs|apply)\b|\/[0-9a-f-]{20,}/.test(u.pathname)) return u.href;
+      } catch (e) { /* ignore bad links */ }
+    }
+    return "";
+  }
+
+  window.__jp = { fill: fill, scan: scan, submit: submit, submitted: submitted, hasForm: hasForm, atsLink: atsLink, captchaState: captchaState };
+})();

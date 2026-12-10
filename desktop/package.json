@@ -19,6 +19,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "apply.js",
+      "apply-page.js",
       "renderer/**/*",
       "node_modules/**/*"
     ],

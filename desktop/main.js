@@ -246,6 +246,65 @@ ipcMain.handle("sessions:delete", (_, id) => {
   return { ok: true };
 });
 
+// ── Assisted apply ──────────────────────────────────────────────
+const applyEngine = require("./apply");
+const APPLY_DAILY_SUBMIT_CAP = 10;
+const APPLY_DEFAULTS = {
+  firstName: "", lastName: "", email: "", phone: "", city: "", country: "", linkedin: "", github: "", website: "",
+  sponsorship: "", workAuth: "", relocate: "", autoSubmit: false,
+};
+const yn = (v) => (v === "yes" || v === "no" ? v : "");
+function cleanApplyProfile(a) {
+  const t = (v, n) => String(v ?? "").trim().slice(0, n);
+  const url = (v) => { const s = t(v, 300); return /^https?:\/\//i.test(s) || s === "" ? s : ""; };
+  return {
+    firstName: t(a?.firstName, 80), lastName: t(a?.lastName, 80), email: t(a?.email, 200), phone: t(a?.phone, 40),
+    city: t(a?.city, 120), country: t(a?.country, 80), linkedin: url(a?.linkedin), github: url(a?.github), website: url(a?.website),
+    sponsorship: yn(a?.sponsorship), workAuth: yn(a?.workAuth), relocate: yn(a?.relocate), autoSubmit: a?.autoSubmit === true,
+  };
+}
+ipcMain.handle("apply:profile:get", () => ({ ...APPLY_DEFAULTS, ...store.get("applyProfile", {}) }));
+ipcMain.handle("apply:profile:set", (_, a) => { store.set("applyProfile", cleanApplyProfile(a)); return { ok: true }; });
+function applyCapState() {
+  const c = store.get("applyCap", {});
+  const used = c.date === today() ? c.used || 0 : 0;
+  return { used, limit: APPLY_DAILY_SUBMIT_CAP, remaining: Math.max(0, APPLY_DAILY_SUBMIT_CAP - used) };
+}
+ipcMain.handle("apply:cap", () => applyCapState());
+
+ipcMain.handle("apply:run", async (_, req) => {
+  try {
+    if (!plan.autoApply) return { error: "Applying from JobPilot is not available on the Free plan." };
+    if (!req || typeof req.url !== "string" || req.url.length > 500 || !/^https?:\/\//i.test(req.url)) return { error: "Invalid job link." };
+    const structured = req.structured;
+    if (!structured || typeof structured !== "object" || JSON.stringify(structured).length > 80_000) return { error: "Save your profile first." };
+    const coverLetter = typeof req.coverLetter === "string" ? req.coverLetter.slice(0, 10_000) : "";
+
+    const person = { ...APPLY_DEFAULTS, ...store.get("applyProfile", {}) };
+    if (!person.email) person.email = store.get("jpEmail", "");
+    if (!person.firstName || !person.lastName || !person.email || !person.phone) {
+      return { error: "Fill in your name, email and phone under Apply Details first." };
+    }
+    const cap = applyCapState();
+    // "Current company" only when the newest job on the CV has no end date (i.e. it is still ongoing).
+    const latest = Array.isArray(structured.experience) ? structured.experience[0] : null;
+    const currentCompany = latest && /^$|present|current|now|ongoing/i.test(String(latest.end || "").trim()) ? String(latest.company || "").slice(0, 200) : "";
+    const resumeFile = await applyEngine.buildResumePdf(structured);
+    const win = ensureScraperWindow(true);
+    const report = await applyEngine.runAssistedApply(
+      { win, loadUrl },
+      { url: req.url, person, coverLetter, resumeFile, currentCompany, autoSubmit: person.autoSubmit && cap.remaining > 0 },
+    );
+    if (person.autoSubmit && cap.remaining <= 0 && !report.submitted) {
+      report.note = `Daily limit of ${cap.limit} automatic submissions reached. ${report.note}`.trim();
+    }
+    if (report.submitted) store.set("applyCap", { date: today(), used: cap.used + 1 });
+    return report;
+  } catch (err) {
+    return { error: err.message || "Could not run the application." };
+  }
+});
+
 // Create a JobPilot account from the desktop app, using the email/password saved in Settings.
 ipcMain.handle("jp:register", async () => {
   const base = jpBase();

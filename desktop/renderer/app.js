@@ -100,6 +100,8 @@ document.addEventListener("click", (e) => {
   else if (act === "close-detail") closeDetail();
   else if (act === "gmail-check") checkGmailForJob(el.dataset.id);
   else if (act === "mark-applied") markApplied(el.dataset.id, el);
+  else if (act === "apply-job") applyToJob(el.dataset.id);
+  else if (act === "mark-applied-close") markApplied(el.dataset.id, el).then(closeDetail);
   else if (act === "session-toggle") document.getElementById(`sj-${el.dataset.sid}`)?.classList.toggle("open");
   else if (act === "session-del") deleteSession(el.dataset.sid, true);
   else if (act === "session-clear") deleteSession(el.dataset.sid, false);
@@ -761,7 +763,8 @@ async function showJobDetail(id) {
     <button class="btn btn-outline btn-sm" data-act="gmail-check" data-id="${esc(j.id)}">Check Gmail for replies</button>
     <div id="detail-gmail" style="margin-top:8px"></div>
     <div style="display:flex;gap:8px;margin-top:16px">
-      ${j.url ? `<button class="btn btn-primary btn-sm" id="detail-open-url">View job posting</button>` : ""}
+      ${j.url && plan.autoApply ? `<button class="btn btn-primary btn-sm" data-act="apply-job" data-id="${esc(j.id)}">Apply</button>` : ""}
+      ${j.url ? `<button class="btn btn-outline btn-sm" id="detail-open-url">View job posting</button>` : ""}
       <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete job</button>
       <button class="btn btn-outline btn-sm" data-act="close-detail">Close</button>
     </div>`;
@@ -832,6 +835,7 @@ function renderDashboard() {
       <span class="badge ${STATUS_BADGE[j.status] || "badge-blue"}">${esc(j.status || "saved")}</span>
       <span class="score ${scoreClass(j.score, j.verdict)}">${esc(j.score)}/100</span>
       <div class="job-row-actions">
+        ${(j.status || "saved") === "saved" && plan.autoApply ? `<button class="btn btn-primary btn-sm" data-act="apply-job" data-id="${esc(j.id)}">Apply</button>` : ""}
         ${(j.status || "saved") === "saved" ? `<button class="btn btn-outline btn-sm" data-act="mark-applied" data-id="${esc(j.id)}">Mark applied</button>` : ""}
         <button class="btn btn-primary btn-sm" data-act="details" data-id="${esc(j.id)}">Details</button>
         <button class="btn btn-danger btn-sm" data-act="del-job" data-id="${esc(j.id)}">Delete</button>
@@ -840,6 +844,67 @@ function renderDashboard() {
 }
 
 document.getElementById("dash-filter").addEventListener("change", renderDashboard);
+
+// ── Assisted apply ─────────────────────────────────────────────
+const AP_FIELDS = { firstName: "ap-first", lastName: "ap-last", email: "ap-email", phone: "ap-phone", city: "ap-city", country: "ap-country",
+  linkedin: "ap-linkedin", github: "ap-github", website: "ap-website", sponsorship: "ap-sponsorship", workAuth: "ap-workauth", relocate: "ap-relocate" };
+
+async function loadApplyDetails() {
+  const a = await jp.applyProfileGet();
+  for (const [k, id] of Object.entries(AP_FIELDS)) document.getElementById(id).value = a[k] || "";
+  document.getElementById("ap-auto").checked = a.autoSubmit === true;
+}
+
+document.getElementById("btn-save-apply").addEventListener("click", async () => {
+  const a = { autoSubmit: document.getElementById("ap-auto").checked };
+  for (const [k, id] of Object.entries(AP_FIELDS)) a[k] = document.getElementById(id).value.trim();
+  await jp.applyProfileSet(a);
+  showAlert("apply-alert", "ok", "Apply Details saved.");
+});
+loadApplyDetails();
+
+function applyModal(html) {
+  document.getElementById("detail-overlay").classList.add("show");
+  document.getElementById("detail-modal").innerHTML = html;
+}
+
+async function applyToJob(id) {
+  if (!plan.autoApply) { alert("Applying from JobPilot is not available on the Free plan."); return; }
+  applyModal(`<div class="card-sub">Preparing your application… this opens the company's form in a separate window.</div>`);
+  const [jr, pr] = await Promise.all([
+    jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "GET" }),
+    jp.api({ path: "/api/profile", method: "GET" }),
+  ]);
+  const j = jr.data?.job;
+  const fail = (m) => applyModal(`<div class="alert alert-error">${esc(m)}</div><button class="btn btn-outline" data-act="close-detail" style="margin-top:10px">Close</button>`);
+  if (!jr.ok || !j) return fail(jr.data?.error || "Could not load the job.");
+  if (!j.url) return fail("This job has no link to apply on.");
+  const structured = pr.data?.profile?.structured;
+  if (!pr.ok || !structured) return fail("Save your profile first (My Profile).");
+
+  const t = await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}/tailor`, method: "POST", body: {}, ai: true });
+  const coverLetter = t.ok ? (t.data?.tailor?.coverLetter?.body || "") : "";
+
+  applyModal(`<div class="card-sub">Filling the form for <b>${esc(j.title)}</b> at ${esc(j.company)}…</div>`);
+  const rep = await jp.applyRun({ url: j.url, structured, coverLetter });
+  if (rep.error) return fail(rep.error);
+
+  let marked = false;
+  if (rep.submitted) marked = (await jp.api({ path: `/api/jobs/${encodeURIComponent(id)}`, method: "PATCH", body: { status: "applied" } })).ok;
+  if (marked) { const row = dashJobs.find((x) => x.id === id); if (row) row.status = "applied"; renderDashboard(); }
+
+  const li = (arr, f) => arr.length ? `<ul style="margin:6px 0 0 18px;padding:0">${arr.map(f).join("")}</ul>` : `<div class="card-sub">Nothing.</div>`;
+  applyModal(`
+    <h3>${esc(j.title)} · ${esc(j.company)}</h3>
+    <div class="alert ${"alert-info"}">${esc(rep.submitted ? "Submitted and saved as applied." : rep.note || "Form filled. Review it and press Submit yourself.")}</div>
+    ${rep.captcha === "visible" ? `<div class="alert alert-error">A captcha is on the form. Only you can complete it.</div>` : ""}
+    <h4>Filled for you</h4>${li(rep.filled || [], (f) => `<li>${esc(f.label)} <span class="card-sub">→ ${esc(f.as)}</span></li>`)}
+    <h4>Still needs you</h4>${li(rep.remaining || [], (f) => `<li>${esc(f.label)} <span class="card-sub">— ${esc(f.why)}</span></li>`)}
+    <div style="display:flex;gap:8px;margin-top:16px">
+      ${rep.submitted ? "" : `<button class="btn btn-primary btn-sm" data-act="mark-applied-close" data-id="${esc(id)}">I submitted it — mark applied</button>`}
+      <button class="btn btn-outline btn-sm" data-act="close-detail">Close</button>
+    </div>`);
+}
 document.getElementById("dash-status").addEventListener("change", renderDashboard);
 document.getElementById("dash-refresh").addEventListener("click", loadDashboard);
 document.getElementById("dash-del-shown").addEventListener("click", async () => {
