@@ -340,7 +340,21 @@ function openLoginAndWait(site) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const jitter = (a, b) => sleep(a + Math.random() * (b - a));
-const jobKey = (t, c) => `${String(t).toLowerCase().trim()}|${String(c).toLowerCase().trim()}`;
+// Same job, different wording: ignore case, punctuation, bracketed notes and company suffixes.
+const norm = (s) => String(s || "").toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+const normCompany = (s) => norm(s).replace(/\b(inc|ltd|llc|limited|pvt|private|corp|corporation|gmbh|co|company)\b/g, "").replace(/\s+/g, " ").trim();
+const jobKey = (t, c) => `${norm(t)}|${normCompany(c)}`;
+// A job's link, reduced to its stable id so tracking parameters do not make it look new.
+function urlKey(u) {
+  try {
+    const x = new URL(u);
+    const li = x.pathname.match(/\/jobs\/view\/(?:[^/]*-)?(\d{6,})/) || [null, x.searchParams.get("currentJobId")];
+    if (/linkedin\.com$/i.test(x.hostname) && li[1]) return `u:li:${li[1]}`;
+    const jk = x.searchParams.get("jk") || x.searchParams.get("vjk");
+    if (/indeed\./i.test(x.hostname) && jk) return `u:in:${jk}`;
+    return `u:${x.hostname}${x.pathname}`.replace(/\/+$/, "");
+  } catch { return ""; }
+}
 
 function log(msg) {
   const el = document.getElementById("run-log");
@@ -454,8 +468,10 @@ async function startRun() {
 
     // 5. Jobs already saved in JobPilot (avoid duplicates)
     const existing = await jp.api({ path: "/api/jobs", method: "GET" });
-    const seen = new Set((existing.ok ? existing.data.jobs || [] : []).map((j) => jobKey(j.title, j.company)));
-    const seenUrls = new Set((existing.ok ? existing.data.jobs || [] : []).map((j) => j.url).filter(Boolean));
+    const seen = new Set([
+      ...(await jp.seenGet()),
+      ...(existing.ok ? existing.data.jobs || [] : []).map((j) => jobKey(j.title, j.company)),
+    ]);
 
     // 6. Search order
     const perSite = active.map((site) => {
@@ -490,7 +506,8 @@ async function startRun() {
       const batch = new Set();
       const fresh = (res.jobs || []).filter((j) => {
         const k = jobKey(j.title, j.company);
-        if (seen.has(k) || batch.has(k) || (j.url && seenUrls.has(j.url))) return false;
+        const uk = j.url ? urlKey(j.url) : "";
+        if (seen.has(k) || batch.has(k) || (uk && seen.has(uk))) return false;
         batch.add(k);
         return true;
       });
@@ -498,7 +515,9 @@ async function startRun() {
 
       for (const job of fresh) {
         if (run.stop || q.remaining <= 0) break;
-        seen.add(jobKey(job.title, job.company));
+        const keys = [jobKey(job.title, job.company), job.url ? urlKey(job.url) : ""].filter(Boolean);
+        keys.forEach((x) => seen.add(x));
+        jp.seenAdd(keys);
         log(`Analyzing: ${job.title}${job.company ? ` — ${job.company}` : ""}`);
         try {
           const a = await analyzeOne(job);
@@ -924,6 +943,12 @@ function renderDashboard() {
 }
 
 document.getElementById("dash-filter").addEventListener("change", renderDashboard);
+
+document.getElementById("btn-clear-seen").addEventListener("click", async () => {
+  if (!confirm("Forget all remembered jobs? Old jobs may be found and analyzed again.")) return;
+  await jp.seenClear();
+  showAlert("seen-alert", "ok", "Done. Previously found jobs can show up again.");
+});
 
 document.getElementById("h-auto").addEventListener("change", async (e) => {
   const next = normalizeRules({ ...rules, mode: e.target.checked ? "auto" : "off" });

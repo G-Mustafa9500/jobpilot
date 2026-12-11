@@ -308,6 +308,18 @@ ipcMain.handle("applylog:add", (_, e) => {
 });
 ipcMain.handle("applylog:list", () => store.get("applyLog", []));
 
+// Memory of every job ever found, kept on this computer. It survives deleting jobs or sessions and the
+// server's 200-job list limit, so a job is never analyzed (or applied to) twice.
+ipcMain.handle("seen:get", () => store.get("seenJobs", []));
+ipcMain.handle("seen:add", (_, keys) => {
+  if (!Array.isArray(keys)) return false;
+  const clean = keys.filter((k) => typeof k === "string" && k.length > 2 && k.length < 400).slice(0, 500);
+  const all = [...new Set([...store.get("seenJobs", []), ...clean])];
+  store.set("seenJobs", all.slice(-20000));
+  return true;
+});
+ipcMain.handle("seen:clear", () => { store.set("seenJobs", []); return true; });
+
 // Keep the computer awake while a long run is working, so it keeps going when you walk away.
 let awakeId = null;
 ipcMain.handle("run:awake", (_, on) => {
