@@ -21,6 +21,8 @@
       "preload.js",
       "apply.js",
       "apply-page.js",
+      "social.js",
+      "social-search.js",
       "renderer/**/*",
       "node_modules/**/*"
     ],

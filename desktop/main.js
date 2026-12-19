@@ -3,6 +3,7 @@ const path = require("path");
 const Store = require("electron-store");
 
 const store = new Store();
+const { createSocialSearch, fbGroupUrl } = require("./social-search");
 
 let mainWin = null;
 let scraperWin = null; // hidden window for job site browsing
@@ -19,6 +20,11 @@ const SITES = {
   indeed:    { label: "Indeed",    loginUrl: "https://secure.indeed.com/account/login" },
   glassdoor: { label: "Glassdoor", loginUrl: "https://www.glassdoor.com/profile/login_input.htm" },
   bayt:      { label: "Bayt",      loginUrl: "https://www.bayt.com/en/login/" },
+  // Hiring posts. They only get read, never posted to. `cookie` is how a real login is recognised.
+  x:         { label: "X (Twitter) hiring posts", loginUrl: "https://x.com/i/flow/login", cookie: "auth_token", kind: "social" },
+  facebook:  { label: "Facebook groups", loginUrl: "https://www.facebook.com/login/", cookie: "c_user", kind: "social" },
+  reddit:    { label: "Reddit hiring posts", noLogin: true, kind: "social" },
+  hn:        { label: "Hacker News: Who is hiring", noLogin: true, kind: "social" },
 };
 
 const keyCooldown = new Map(); // api key -> timestamp until which it is skipped
@@ -71,8 +77,9 @@ function ensureScraperWindow(visible = false) {
     // LinkedIn: verify via its auth cookie. Other sites can't be verified, so a window
     // closed within 15s is treated as "skipped" rather than "logged in".
     let loggedIn = Date.now() - loginOpenedAt > 15_000;
-    if (site === "linkedin") {
-      const c = await session.defaultSession.cookies.get({ name: "li_at" }).catch(() => []);
+    const cookieName = site === "linkedin" ? "li_at" : SITES[site]?.cookie;
+    if (cookieName) {
+      const c = await session.defaultSession.cookies.get({ name: cookieName }).catch(() => []);
       loggedIn = c.length > 0;
     }
     const sites = store.get("sites", {});
@@ -100,6 +107,14 @@ ipcMain.handle("settings:set", (_, data) => {
       if (typeof val !== "string") return false;
       store.set(key, val);
     }
+  }
+
+  if ("fbGroups" in data) {
+    const g = data.fbGroups;
+    if (!Array.isArray(g) || g.length > 20) return false;
+    const clean = g.map(fbGroupUrl);
+    if (clean.some((u) => !u)) return false; // only real Facebook group links are stored
+    store.set("fbGroups", [...new Set(clean)]);
   }
 
   if ("aiKeys" in data) {
@@ -491,6 +506,7 @@ ipcMain.handle("scraper:search", async (_, { site, query, location, remote }) =>
     if (typeof query !== "string" || !query.trim() || query.length > 200) return { error: "Invalid search." };
     if (typeof location !== "string" || location.length > 200) return { error: "Invalid location." };
     if (!Object.hasOwn(SITES, site) && site !== "remotive") return { error: "Unknown site." };
+    if (SITES[site]?.kind === "social") return await searchSocial(site, query.trim(), !!remote);
     const win = ensureScraperWindow(false);
     const url = buildSearchUrl(site, query, location, remote);
     await loadUrl(win, url);
@@ -533,7 +549,7 @@ ipcMain.handle("scraper:fetch-job", async (_, { url }) => {
     const data = await win.webContents.executeJavaScript(`
       (async function() {
         // Wait (up to ~10s) for the description to render on JS-heavy sites
-        const sel = ".jobs-description__content, .jobs-box__html-content, #job-details, .show-more-less-html__markup, #jobDescriptionText, [data-test='jobDescriptionContent'], [class*=JobDetails_jobDescription], .t-break";
+        const sel = "[slot='text-body'],.jobs-description__content,.jobs-box__html-content, #job-details, .show-more-less-html__markup, #jobDescriptionText, [data-test='jobDescriptionContent'], [class*=JobDetails_jobDescription], .t-break";
         for (let i = 0; i < 20; i++) {
           const el = document.querySelector(sel);
           if ((el && el.innerText.trim().length > 200) || document.querySelector('script[type="application/ld+json"]')) break;
@@ -779,6 +795,7 @@ function wait(ms) {
 }
 
 // ── App lifecycle ─────────────────────────────────────────────
+const searchSocial = createSocialSearch({ store, ensureScraperWindow, loadUrl, wait, waitPastChallenge });
 app.whenReady().then(createMainWindow);
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });

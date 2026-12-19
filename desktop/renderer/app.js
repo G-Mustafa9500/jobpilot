@@ -9,6 +9,8 @@ let homeResults = [];
 let plan = { name: "Free", dailyFinds: 10, autoApply: false };
 let connected = false;
 let sitesInfo = { sites: {}, state: {} };
+// Public sources (Reddit, Hacker News) need no login; the others need a saved session.
+const siteReady = (id) => !!(sitesInfo.sites[id]?.noLogin || sitesInfo.state[id]?.loggedIn);
 let run = { active: false, stop: false };
 const loginWaiters = {}; // site id -> resolve()
 
@@ -174,7 +176,8 @@ function setSearchBusy(busy) {
 
 // ── Analyze one job (shared by manual button and Let's Start) ──
 async function analyzeOne(job) {
-  const fetched = await jp.fetchJob(job.url);
+  // A social post already carries its own text; only job pages need to be opened.
+  const fetched = job.text ? { job: { description: job.text } } : await jp.fetchJob(job.url);
   if (fetched.error) throw new Error(`Could not open the job page: ${fetched.error}`);
   const description = String(fetched.job?.description || "").trim().slice(0, 19500);
   if (description.length < 100) throw new Error("Could not read the job description (the page may need a login).");
@@ -293,22 +296,24 @@ async function refreshHome() {
   html += row(keyCount > 0, "AI API key", keyCount ? `${keyCount} key${keyCount > 1 ? "s" : ""} saved (auto-switches when one hits its limit)` : "Add at least one key",
     keyCount ? "" : `<button class="btn btn-outline btn-sm" data-act="goto" data-page="settings">Add key</button>`);
   for (const [id, s] of Object.entries(sitesInfo.sites)) {
-    const ok = !!sitesInfo.state[id]?.loggedIn;
-    html += row(ok, s.label, ok ? "Logged in" : "Not logged in — Let's Start will open the login window",
-      `<button class="btn btn-outline btn-sm" data-act="site-login" data-site="${esc(id)}">${ok ? "Reconnect" : "Log in"}</button>`);
+    const ok = siteReady(id);
+    html += row(ok, s.label, s.noLogin ? "Public source — no login needed" : ok ? "Logged in" : "Not logged in — Let's Start will open the login window",
+      s.noLogin ? "" : `<button class="btn btn-outline btn-sm" data-act="site-login" data-site="${esc(id)}">${ok ? "Reconnect" : "Log in"}</button>`);
   }
   document.getElementById("checklist").innerHTML = html;
   // Once the account, an AI key and at least one job site are ready there is nothing left to set up.
-  const anySite = Object.keys(sitesInfo.sites).some((id) => sitesInfo.state[id]?.loggedIn);
+  const anySite = Object.keys(sitesInfo.sites).some((id) => !sitesInfo.sites[id].noLogin && sitesInfo.state[id]?.loggedIn);
   document.getElementById("checklist-card").style.display = connected && keyCount > 0 && anySite ? "none" : "";
 }
 
 function renderSiteCards() {
+  const fb = document.getElementById("fb-groups");
+  if (fb && document.activeElement !== fb) fb.value = (settings.fbGroups || []).join("\n");
   const el = document.getElementById("site-cards");
   if (!el) return;
   el.innerHTML = Object.entries(sitesInfo.sites).map(([id, s]) => {
     const st = sitesInfo.state[id];
-    const text = st?.loggedIn ? `Logged in · ${new Date(st.at).toLocaleDateString()}` : "Not logged in";
+    const text = s.noLogin ? "Public source: no login needed" : st?.loggedIn ? `Logged in · ${new Date(st.at).toLocaleDateString()}` : "Not logged in";
     return `
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between">
@@ -316,7 +321,7 @@ function renderSiteCards() {
             <div class="card-title">${esc(s.label)}</div>
             <div class="card-sub">${esc(text)}</div>
           </div>
-          <button class="btn btn-outline" data-act="site-login" data-site="${esc(id)}">${st?.loggedIn ? "Reconnect" : "Open &amp; Log in"}</button>
+          ${s.noLogin ? "" : `<button class="btn btn-outline" data-act="site-login" data-site="${esc(id)}">${st?.loggedIn ? "Reconnect" : "Open &amp; Log in"}</button>`}
         </div>
       </div>`;
   }).join("");
@@ -450,7 +455,7 @@ async function startRun() {
     await refreshSites();
     for (const [id, s] of Object.entries(sitesInfo.sites)) {
       if (run.stop) break;
-      if (sitesInfo.state[id]?.loggedIn) continue;
+      if (siteReady(id)) continue;
       log(`Log in to ${s.label} in the window that opened, then close it. Close it straight away to skip.`);
       const r = await openLoginAndWait(id);
       log(r.loggedIn ? `${s.label} connected.` : `${s.label} skipped.`);
@@ -458,7 +463,7 @@ async function startRun() {
     if (run.stop) return;
 
     await refreshSites();
-    const active = Object.keys(sitesInfo.sites).filter((id) => sitesInfo.state[id]?.loggedIn);
+    const active = Object.keys(sitesInfo.sites).filter((id) => siteReady(id));
     if (!active.length) { failRun("Connect at least one job site to start."); return; }
 
     session = {
@@ -476,7 +481,8 @@ async function startRun() {
     // 6. Search order
     const perSite = active.map((site) => {
       const list = [];
-      for (const t of titles) for (const l of (locations.length ? locations : [""])) list.push({ site, title: t, loc: l });
+      const locs = sitesInfo.sites[site].kind === "social" || !locations.length ? [""] : locations; // a post has no fixed city
+      for (const t of titles) for (const l of locs) list.push({ site, title: t, loc: l });
       return list;
     });
     // One platform at a time: every keyword on LinkedIn first, then every keyword on the next site.
@@ -523,7 +529,7 @@ async function startRun() {
           const a = await analyzeOne(job);
           q = await jp.quotaConsume();
           homeResults.unshift({ ...job, id: a.id, score: a.score, verdict: a.verdict, siteLabel: label });
-          session.jobs.push({ id: a.id, title: job.title, company: job.company || "", site: label, url: job.url || "", score: a.score, verdict: a.verdict || "" });
+          session.jobs.push({ id: a.id, title: job.title, company: job.company || "", site: label, url: job.url || "", post: !!job.post, score: a.score, verdict: a.verdict || "" });
           await jp.sessionsUpsert(session);
           renderHomeResults();
           refreshHome();
@@ -564,9 +570,11 @@ async function autoApplyStep(session) {
   const excluded = String(rules.exclude || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   const minScore = Number(rules.score || 70), maxDay = Math.max(1, Number(rules.maxday || 10));
   const todo = session.jobs
-    .filter((j) => j.url && (j.score ?? 0) >= minScore && !excluded.some((x) => j.company.toLowerCase().includes(x)))
+    .filter((j) => j.url && !j.post && (j.score ?? 0) >= minScore && !excluded.some((x) => j.company.toLowerCase().includes(x)))
     .sort((a, b) => b.score - a.score);
   const review = session.jobs.filter((j) => (j.score ?? 0) >= minScore - REVIEW_BAND && (j.score ?? 0) < minScore);
+  const posts = session.jobs.filter((j) => j.post && (j.score ?? 0) >= minScore);
+  if (posts.length) log(`${posts.length} good hiring post(s) have no application form. Open them on the Dashboard and contact the poster yourself.`);
   if (review.length) log(`${review.length} job(s) are close but not sure — left for your review (Dashboard → Needs my review).`);
   if (!todo.length) { log("Auto-apply: no job reached your minimum score."); return; }
   log(`Auto-apply: ${todo.length} job(s) at ${minScore}+ . Up to ${maxDay} submissions.`);
@@ -601,6 +609,16 @@ function loadSettingsForm() {
   document.getElementById("set-email").value    = settings.jpEmail    || "";
   document.getElementById("set-password").value = settings.jpPassword || "";
 }
+
+const FB_GROUP_RE = /^https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/[A-Za-z0-9._-]{1,100}\/?(?:[?#].*)?$/i;
+document.getElementById("btn-save-groups").addEventListener("click", async () => {
+  const lines = document.getElementById("fb-groups").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const bad = lines.find((l) => !FB_GROUP_RE.test(l));
+  if (bad) return showAlert("fb-groups-alert", "error", `This is not a Facebook group link: ${bad}`);
+  if (lines.length > 20) return showAlert("fb-groups-alert", "error", "Up to 20 groups.");
+  if (!(await saveSettings({ fbGroups: lines }))) return showAlert("fb-groups-alert", "error", "Could not save the groups.");
+  showAlert("fb-groups-alert", "ok", lines.length ? `Saved ${lines.length} group(s).` : "Saved. With no groups, Facebook post search is used instead.");
+});
 
 document.getElementById("btn-save-settings").addEventListener("click", async () => {
   const jpUrl      = document.getElementById("set-url").value.trim().replace(/\/$/, "");
