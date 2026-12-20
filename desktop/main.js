@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, shell, session, powerSaveBlocker } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, session, powerSaveBlocker, safeStorage } = require("electron");
 const path = require("path");
 const Store = require("electron-store");
 
 const store = new Store();
 const { createSocialSearch, fbGroupUrl } = require("./social-search");
+const { createSecrets } = require("./secrets");
+const secrets = createSecrets({ store, safeStorage }); // password and AI keys are encrypted at rest
 
 let mainWin = null;
 let scraperWin = null; // hidden window for job site browsing
@@ -93,13 +95,18 @@ function ensureScraperWindow(visible = false) {
 // ── IPC handlers ─────────────────────────────────────────────
 
 // Settings
-ipcMain.handle("settings:get", () => store.store);
+ipcMain.handle("settings:get", () => secrets.publicSettings());
 ipcMain.handle("settings:set", (_, data) => {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
 
   // Explicit allowlist — only known keys with their expected types are written.
-  // jpPassword is stored as plaintext (electron-store limitation; keytar is deferred to Wave 4).
-  const STRING_KEYS = ["jpUrl", "jpEmail", "jpPassword", "aiProvider", "aiKey", "aiModel", "firstName", "lastName", "phone"];
+  // The password and AI keys are not in this list: they are encrypted with the OS key store (see below).
+  const STRING_KEYS = ["jpUrl", "jpEmail", "aiProvider", "aiModel", "firstName", "lastName", "phone"];
+
+  if ("jpPassword" in data) {
+    if (typeof data.jpPassword !== "string" || data.jpPassword.length > 200) return false;
+    if (data.jpPassword) secrets.setString("jpPassword", data.jpPassword); // empty means "keep the saved one"
+  }
 
   for (const key of STRING_KEYS) {
     if (key in data) {
@@ -121,7 +128,9 @@ ipcMain.handle("settings:set", (_, data) => {
     const k = data.aiKeys;
     if (!Array.isArray(k) || k.length > 20) return false;
     if (!k.every((x) => typeof x === "string" && x.length >= 8 && x.length <= 400)) return false;
-    store.set("aiKeys", k);
+    const keys = secrets.resolveMasked(k, secrets.getList("aiKeys"));
+    if (!keys.every((x) => x.length >= 8 && x.length <= 400)) return false;
+    secrets.setList("aiKeys", keys);
   }
 
   if ("rules" in data) {
@@ -204,7 +213,7 @@ function jpBase() {
 async function jpLoginMain() {
   const base = jpBase();
   const email = store.get("jpEmail", "");
-  const password = store.get("jpPassword", "");
+  const password = secrets.getString("jpPassword");
   if (!base || !email || !password) return { error: "Enter your JobPilot URL, email and password in Settings." };
   try {
     const r = await fetch(`${base}/api/auth/login`, {
@@ -390,7 +399,7 @@ ipcMain.handle("apply:run", async (_, req) => {
 ipcMain.handle("jp:register", async () => {
   const base = jpBase();
   const email = store.get("jpEmail", "");
-  const password = store.get("jpPassword", "");
+  const password = secrets.getString("jpPassword");
   if (!base || !email || !password) return { error: "Enter your JobPilot URL, email and password first." };
   try {
     const r = await fetch(`${base}/api/auth/register`, {
@@ -461,8 +470,8 @@ async function apiCall(req) {
     // AI request: try each saved key; skip ones that are rate-limited or rejected.
     const provider = store.get("aiProvider", "");
     const model = store.get("aiModel", "");
-    let keys = store.get("aiKeys", []);
-    if (!keys.length && store.get("aiKey", "")) keys = [store.get("aiKey")];
+    let keys = secrets.getList("aiKeys");
+    if (!keys.length && secrets.getString("aiKey")) keys = [secrets.getString("aiKey")];
     if (!provider || !model || !keys.length) {
       return { status: 400, ok: false, data: { error: "Add your AI provider, model and API key in Settings." } };
     }
@@ -796,6 +805,9 @@ function wait(ms) {
 
 // ── App lifecycle ─────────────────────────────────────────────
 const searchSocial = createSocialSearch({ store, ensureScraperWindow, loadUrl, wait, waitPastChallenge });
-app.whenReady().then(createMainWindow);
+app.whenReady().then(() => {
+  secrets.migrate(); // encrypts a password or keys that an older version saved in plain text
+  createMainWindow();
+});
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });

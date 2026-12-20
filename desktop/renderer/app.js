@@ -54,7 +54,7 @@ const OTHER_MODEL = "__other";
   updateConnectionBadge();
   await refreshSites();
   await refreshHome();
-  if (settings.jpUrl && settings.jpEmail && settings.jpPassword) {
+  if (settings.jpUrl && settings.jpEmail && settings.hasJpPassword) {
     await connectJp();
     refreshHome();
   }
@@ -600,14 +600,17 @@ async function autoApplyStep(session) {
 // Only send the keys being changed; the main process validates and ignores anything else.
 async function saveSettings(partial) {
   const ok = await jp.saveSettings(partial);
-  if (ok) Object.assign(settings, partial);
+  if (ok) settings = await jp.getSettings(); // re-read: secrets come back masked, never as typed
   return ok;
 }
 
 function loadSettingsForm() {
   document.getElementById("set-url").value      = settings.jpUrl      || "";
   document.getElementById("set-email").value    = settings.jpEmail    || "";
-  document.getElementById("set-password").value = settings.jpPassword || "";
+  // The saved password never comes back to the page; empty means "keep the saved one".
+  const pw = document.getElementById("set-password");
+  pw.value = "";
+  pw.placeholder = settings.hasJpPassword ? "Saved. Leave empty to keep it." : "••••••••••";
 }
 
 const FB_GROUP_RE = /^https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/[A-Za-z0-9._-]{1,100}\/?(?:[?#].*)?$/i;

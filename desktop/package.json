@@ -22,6 +22,7 @@
       "apply.js",
       "apply-page.js",
       "social.js",
+      "secrets.js",
       "social-search.js",
       "renderer/**/*",
       "node_modules/**/*"
