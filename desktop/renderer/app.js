@@ -76,6 +76,7 @@ document.querySelectorAll(".nav-item[data-page]").forEach((el) => {
     if (el.dataset.page === "dashboard") loadDashboard();
     if (el.dataset.page === "sessions") loadSessions();
     if (el.dataset.page === "gmail") loadGmail();
+    if (el.dataset.page === "leads") loadLeads();
   });
 });
 
@@ -109,6 +110,11 @@ document.addEventListener("click", (e) => {
   else if (act === "session-clear") deleteSession(el.dataset.sid, false);
   else if (act === "site-login") jp.openLogin(el.dataset.site);
   else if (act === "goto") showPage(el.dataset.page);
+  else if (act === "lead-open") openExternal(leadsCache.find((l) => l.id === el.dataset.id)?.url);
+  else if (act === "lead-pitch") draftPitch(el.dataset.id, el);
+  else if (act === "lead-copy") copyPitch(el.dataset.id, el);
+  else if (act === "lead-save") savePitch(el.dataset.id, el);
+  else if (act === "lead-del") removeLead(el.dataset.id);
 });
 
 function openExternal(url) {
@@ -613,7 +619,160 @@ function loadSettingsForm() {
   pw.placeholder = settings.hasJpPassword ? "Saved. Leave empty to keep it." : "••••••••••";
 }
 
-const FB_GROUP_RE = /^https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/[A-Za-z0-9._-]{1,100}\/?(?:[?#].*)?$/i;
+// ── Leads: people who posted that they need a developer, a website or an app ──
+// Read-only search. A pitch is only a draft: the person reviews it and sends it themselves.
+let leadsCache = [];
+let leadRun = { active: false, stop: false };
+const LEAD_LABEL = { reddit: "Reddit", x: "X", facebook: "Facebook" };
+const LEAD_STATUSES = ["new", "pitched", "replied", "won", "skipped"];
+
+function ldLog(msg) {
+  const el = document.getElementById("ld-log");
+  el.textContent = `${el.textContent ? el.textContent + "\n" : ""}${new Date().toLocaleTimeString()}  ${msg}`.split("\n").slice(-12).join("\n");
+}
+
+async function loadLeads() {
+  const kw = document.getElementById("ld-keywords");
+  const offer = document.getElementById("ld-offer");
+  if (!kw.value) kw.value = settings.leadKeywords || "";
+  if (!offer.value) offer.value = settings.leadOffer || "";
+  leadsCache = await jp.leadsList();
+  renderLeads();
+}
+
+function renderLeads() {
+  const filter = document.getElementById("ld-filter").value;
+  const shown = leadsCache.filter((l) => filter === "all" ? true : filter === "open" ? l.status === "new" || l.status === "pitched" || l.status === "replied" : l.status === filter);
+  document.getElementById("ld-count").textContent = `${shown.length} of ${leadsCache.length}`;
+  const el = document.getElementById("ld-list");
+  if (!shown.length) {
+    el.innerHTML = `<div class="card-sub">${leadsCache.length ? "Nothing in this view." : "No leads yet. Enter what you build above and press Find leads."}</div>`;
+    return;
+  }
+  el.innerHTML = shown.map((l) => {
+    const meta = [l.budget ? `Budget: ${esc(l.budget)}` : "", (l.emails || []).length ? `Email in post: ${esc(l.emails.join(", "))}` : ""].filter(Boolean).join(" · ");
+    return `
+    <div class="card" data-lead="${esc(l.id)}">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="badge badge-blue">${esc(LEAD_LABEL[l.source] || l.source)}</span>
+        <div class="card-title" style="flex:1;min-width:200px">${esc(l.title)}</div>
+        <select data-lead-status="${esc(l.id)}">${LEAD_STATUSES.map((s) => `<option value="${s}" ${s === l.status ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}</select>
+      </div>
+      <div class="card-sub">${esc(l.author || "")}${l.author && meta ? " · " : ""}${meta}</div>
+      <details style="margin:6px 0"><summary class="card-sub" style="cursor:pointer">Read the post</summary><div style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(l.text)}</div></details>
+      ${l.pitch ? `
+        <textarea id="lp-${esc(l.id)}" spellcheck="false" style="min-height:130px;margin-top:6px">${esc(l.pitch)}</textarea>
+        <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" data-act="lead-copy" data-id="${esc(l.id)}">Copy pitch</button>
+          <button class="btn btn-outline btn-sm" data-act="lead-save" data-id="${esc(l.id)}">Save my edits</button>
+          <button class="btn btn-outline btn-sm" data-act="lead-pitch" data-id="${esc(l.id)}">Write again</button>
+        </div>` : ""}
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" data-act="lead-open" data-id="${esc(l.id)}">Open post</button>
+        ${l.pitch ? "" : `<button class="btn btn-primary btn-sm" data-act="lead-pitch" data-id="${esc(l.id)}">Draft pitch</button>`}
+        <button class="btn btn-danger btn-sm" data-act="lead-del" data-id="${esc(l.id)}">Remove</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+document.getElementById("ld-filter").addEventListener("change", renderLeads);
+document.getElementById("ld-list").addEventListener("change", async (e) => {
+  const sel = e.target.closest("[data-lead-status]");
+  if (!sel) return;
+  const lead = leadsCache.find((l) => l.id === sel.dataset.leadStatus);
+  if (lead && (await jp.leadsUpdate(lead.id, { status: sel.value }))) { lead.status = sel.value; renderLeads(); }
+});
+
+async function findLeads() {
+  if (leadRun.active) return;
+  clearAlert("ld-alert");
+  const keywords = csv(document.getElementById("ld-keywords").value).slice(0, 8);
+  const offer = document.getElementById("ld-offer").value.trim().slice(0, 600);
+  const sources = Object.keys(LEAD_LABEL).filter((s) => document.getElementById(`ld-src-${s}`).checked);
+  if (!keywords.length) return showAlert("ld-alert", "warn", "Enter at least one thing you build, for example: website, react app.");
+  if (!sources.length) return showAlert("ld-alert", "warn", "Pick at least one source.");
+  await saveSettings({ leadKeywords: keywords.join(", "), leadOffer: offer });
+
+  leadRun = { active: true, stop: false };
+  jp.awake(true);
+  document.getElementById("btn-find-leads").disabled = true;
+  document.getElementById("btn-stop-leads").style.display = "";
+  document.getElementById("ld-log").textContent = "";
+  let added = 0;
+  const blocked = new Set();
+  try {
+    for (const source of sources) {        // one platform at a time, like the job search
+      for (const kw of keywords) {
+        if (leadRun.stop) break;
+        if (blocked.has(source)) break;
+        ldLog(`${LEAD_LABEL[source]}: "${kw}"…`);
+        await jitter(2000, 4000);
+        const r = await jp.leadsSearchOne(source, kw);
+        if (r.error) {
+          ldLog(`${LEAD_LABEL[source]}: ${r.error}`);
+          if (r.needLogin || /session not found|verification/i.test(r.error)) blocked.add(source);
+          continue;
+        }
+        added += r.added;
+        ldLog(`${LEAD_LABEL[source]} "${kw}": ${r.found} matching, ${r.added} new`);
+        leadsCache = await jp.leadsList();
+        renderLeads();
+      }
+    }
+    showAlert("ld-alert", added ? "ok" : "info", leadRun.stop ? `Stopped. ${added} new lead(s) so far.` : added ? `Done. ${added} new lead(s). Open a post, then press Draft pitch.` : "Done. No new leads this time. Try other words, or another source.");
+  } catch (err) {
+    showAlert("ld-alert", "error", `Unexpected error: ${err.message}`);
+  } finally {
+    leadRun.active = false;
+    jp.awake(false);
+    document.getElementById("btn-find-leads").disabled = false;
+    document.getElementById("btn-stop-leads").style.display = "none";
+  }
+}
+document.getElementById("btn-find-leads").addEventListener("click", findLeads);
+document.getElementById("btn-stop-leads").addEventListener("click", () => { leadRun.stop = true; });
+
+async function draftPitch(id, btn) {
+  const lead = leadsCache.find((l) => l.id === id);
+  if (!lead) return;
+  clearAlert("ld-alert");
+  if (!connected) return showAlert("ld-alert", "warn", "Connect to JobPilot first (Settings), and save your profile.");
+  btn.disabled = true;
+  btn.textContent = "Writing…";
+  const r = await jp.api({
+    path: "/api/leads/pitch", method: "POST", ai: true,
+    body: { post: lead.text.slice(0, 6000), source: LEAD_LABEL[lead.source] || lead.source, author: lead.author || "", offer: document.getElementById("ld-offer").value.trim().slice(0, 600) },
+  });
+  if (!r.ok) {
+    showAlert("ld-alert", "error", r.data?.error || `Request failed (HTTP ${r.status}).`);
+  } else if (await jp.leadsUpdate(id, { pitch: r.data.pitch })) {
+    lead.pitch = r.data.pitch;
+  }
+  renderLeads();
+}
+
+async function copyPitch(id, btn) {
+  const lead = leadsCache.find((l) => l.id === id);
+  const text = document.getElementById(`lp-${id}`)?.value || lead?.pitch || "";
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); } catch { return showAlert("ld-alert", "error", "Could not copy. Select the text and copy it by hand."); }
+  btn.textContent = "Copied";
+  if (lead && lead.status === "new" && (await jp.leadsUpdate(id, { status: "pitched", pitch: text }))) { lead.status = "pitched"; lead.pitch = text; setTimeout(renderLeads, 900); }
+}
+
+async function savePitch(id, btn) {
+  const lead = leadsCache.find((l) => l.id === id);
+  const text = document.getElementById(`lp-${id}`)?.value || "";
+  if (lead && (await jp.leadsUpdate(id, { pitch: text.slice(0, 3000) }))) { lead.pitch = text.slice(0, 3000); btn.textContent = "Saved"; }
+}
+
+async function removeLead(id) {
+  if (!confirm("Remove this lead?")) return;
+  if (await jp.leadsRemove(id)) { leadsCache = leadsCache.filter((l) => l.id !== id); renderLeads(); }
+}
+
+const FB_GROUP_RE =/^https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/[A-Za-z0-9._-]{1,100}\/?(?:[?#].*)?$/i;
 document.getElementById("btn-save-groups").addEventListener("click", async () => {
   const lines = document.getElementById("fb-groups").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   const bad = lines.find((l) => !FB_GROUP_RE.test(l));

@@ -24,6 +24,8 @@
       "social.js",
       "secrets.js",
       "social-search.js",
+      "leads.js",
+      "lead-search.js",
       "renderer/**/*",
       "node_modules/**/*"
     ],

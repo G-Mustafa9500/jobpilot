@@ -34,4 +34,9 @@ contextBridge.exposeInMainWorld("jp", {
   fetchJob:   (url)          => ipcRenderer.invoke("scraper:fetch-job", { url }),
   autoApply:  (url, fields)  => ipcRenderer.invoke("scraper:auto-apply", { url, fields }),
   onLoginClosed: (cb)        => ipcRenderer.on("scraper:login-closed", (_, d) => cb(d)),
+  // Leads (people who need a developer); kept on this computer only
+  leadsSearchOne: (source, keyword) => ipcRenderer.invoke("leads:search-one", { source, keyword }),
+  leadsList:      ()                => ipcRenderer.invoke("leads:list"),
+  leadsUpdate:    (id, patch)       => ipcRenderer.invoke("leads:update", { id, patch }),
+  leadsRemove:    (id)              => ipcRenderer.invoke("leads:remove", id),
 });

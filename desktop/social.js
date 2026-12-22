@@ -194,6 +194,6 @@ function redditExtract() {
 const script = (fn) => `(${fn.toString()})()`;
 
 module.exports = {
-  matchesQuery, isHiringPost, isPostUrl, postToJob, hnToJob, stripHtml, firstExternalLink, tokens,
+  matchesQuery, isHiringPost, isPostUrl, postToJob, hnToJob, stripHtml, hrefsIn, firstExternalLink, tokens, hostOf,
   X_SCRIPT: script(xExtract), FB_SCRIPT: script(fbExtract), REDDIT_SCRIPT: script(redditExtract),
 };

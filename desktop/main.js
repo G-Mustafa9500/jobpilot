@@ -5,6 +5,8 @@ const Store = require("electron-store");
 const store = new Store();
 const { createSocialSearch, fbGroupUrl } = require("./social-search");
 const { createSecrets } = require("./secrets");
+const { createLeadSearch, SOURCES: LEAD_SOURCES } = require("./lead-search");
+const crypto = require("crypto");
 const secrets = createSecrets({ store, safeStorage }); // password and AI keys are encrypted at rest
 
 let mainWin = null;
@@ -113,6 +115,13 @@ ipcMain.handle("settings:set", (_, data) => {
       const val = data[key];
       if (typeof val !== "string") return false;
       store.set(key, val);
+    }
+  }
+
+  for (const [key, max] of [["leadOffer", 600], ["leadKeywords", 300]]) {
+    if (key in data) {
+      if (typeof data[key] !== "string" || data[key].length > max) return false;
+      store.set(key, data[key]);
     }
   }
 
@@ -804,7 +813,55 @@ function wait(ms) {
 }
 
 // ── App lifecycle ─────────────────────────────────────────────
+// ── Leads: people who posted that they need a developer, a website or an app ──
+// Kept only on this computer. Nothing here sends a message to anyone.
+const LEAD_STATUS = ["new", "pitched", "replied", "won", "skipped"];
+const leadId = (url) => crypto.createHash("sha1").update(url).digest("hex").slice(0, 16);
+
+ipcMain.handle("leads:search-one", async (_, { source, keyword } = {}) => {
+  try {
+    if (!LEAD_SOURCES.includes(source)) return { error: "Unknown source." };
+    if (typeof keyword !== "string" || !keyword.trim() || keyword.length > 100) return { error: "Invalid keyword." };
+    if (SITES[source]?.cookie && !store.get("sites", {})[source]?.loggedIn) {
+      return { error: `${source === "x" ? "X" : "Facebook"}: log in first (Login Manager).`, needLogin: true };
+    }
+    const res = await searchLeads(source, keyword.trim());
+    if (res.error) return { error: res.error };
+    const all = store.get("leads", []);
+    const known = new Set(all.map((l) => l.id));
+    const added = [];
+    for (const l of res.leads) {
+      const id = leadId(l.url);
+      if (known.has(id)) continue;
+      known.add(id);
+      added.push({ id, ...l, text: l.text.slice(0, 4000), keyword: keyword.trim(), status: "new", pitch: "", note: "", ts: Date.now() });
+    }
+    if (added.length) store.set("leads", [...added, ...all].slice(0, 1000));
+    return { found: res.leads.length, added: added.length };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+ipcMain.handle("leads:list", () => store.get("leads", []));
+ipcMain.handle("leads:update", (_, { id, patch } = {}) => {
+  if (typeof id !== "string" || !patch || typeof patch !== "object") return false;
+  const all = store.get("leads", []);
+  const lead = all.find((l) => l.id === id);
+  if (!lead) return false;
+  if ("status" in patch) { if (!LEAD_STATUS.includes(patch.status)) return false; lead.status = patch.status; }
+  if ("pitch" in patch) { if (typeof patch.pitch !== "string" || patch.pitch.length > 3000) return false; lead.pitch = patch.pitch; }
+  if ("note" in patch) { if (typeof patch.note !== "string" || patch.note.length > 1000) return false; lead.note = patch.note; }
+  store.set("leads", all);
+  return true;
+});
+ipcMain.handle("leads:remove", (_, id) => {
+  if (typeof id !== "string") return false;
+  store.set("leads", store.get("leads", []).filter((l) => l.id !== id));
+  return true;
+});
+
 const searchSocial = createSocialSearch({ store, ensureScraperWindow, loadUrl, wait, waitPastChallenge });
+const searchLeads = createLeadSearch({ store, ensureScraperWindow, loadUrl, wait, waitPastChallenge });
 app.whenReady().then(() => {
   secrets.migrate(); // encrypts a password or keys that an older version saved in plain text
   createMainWindow();

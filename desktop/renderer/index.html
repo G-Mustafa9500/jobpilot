@@ -130,6 +130,9 @@
     <div class="nav-item" data-page="sessions">
       <span class="icon">🗂️</span> Sessions
     </div>
+    <div class="nav-item" data-page="leads">
+      <span class="icon">🎯</span> Leads
+    </div>
     <div class="nav-item" data-page="gmail">
       <span class="icon">✉️</span> Gmail Tracking
     </div>
@@ -361,6 +364,46 @@
         <button class="btn btn-outline" id="btn-gmail-sync">Check Gmail for all jobs</button>
         <div id="gmail-sync-log" class="card-sub" style="margin-top:10px;line-height:1.7"></div>
       </div>
+    </div>
+
+    <!-- ── LEADS ── -->
+    <div id="page-leads" class="page">
+      <div class="section-title">Leads</div>
+      <p style="color:#888;font-size:13px;margin-bottom:12px">
+        People who posted that they need a developer, a website or an app. JobPilot only reads public posts (and your own X / Facebook login).
+        It never messages anyone: it drafts a pitch, you edit it and send it yourself.
+      </p>
+      <div class="card">
+        <label for="ld-keywords">What do you build? (separate with commas)</label>
+        <input id="ld-keywords" type="text" placeholder="website, react app, shopify store" />
+        <label for="ld-offer" style="margin-top:10px;display:block">About your offer (optional, used in the pitch)</label>
+        <textarea id="ld-offer" spellcheck="false" style="min-height:60px" maxlength="600" placeholder="e.g. I build fast React / Next.js websites and web apps for small businesses."></textarea>
+        <div style="display:flex;flex-wrap:wrap;gap:14px;margin:10px 0">
+          <label><input type="checkbox" id="ld-src-reddit" checked /> Reddit</label>
+          <label><input type="checkbox" id="ld-src-x" /> X (needs login)</label>
+          <label><input type="checkbox" id="ld-src-facebook" /> Facebook groups (needs login)</label>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary" id="btn-find-leads">Find leads</button>
+          <button class="btn btn-outline" id="btn-stop-leads" style="display:none">Stop</button>
+        </div>
+        <div id="ld-log" class="card-sub" style="margin-top:8px;white-space:pre-wrap"></div>
+        <div id="ld-alert"></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:14px">
+        <label for="ld-filter">Show</label>
+        <select id="ld-filter">
+          <option value="open">New and in progress</option>
+          <option value="new">New</option>
+          <option value="pitched">Pitched</option>
+          <option value="replied">Replied</option>
+          <option value="won">Won</option>
+          <option value="skipped">Skipped</option>
+          <option value="all">All</option>
+        </select>
+        <span id="ld-count" class="card-sub"></span>
+      </div>
+      <div id="ld-list" class="job-list"></div>
     </div>
 
     <div id="page-sessions" class="page">
